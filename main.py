@@ -1593,7 +1593,12 @@ class MainWindow(QMainWindow):
 
         if event in ("IRBroken", "IRCleared"):
 
+            # Frame number ties the beam event to the video
             if self.tracker is not None:
+
+                details = (
+                    f"Frame={self.tracker.frame_number}, {details}"
+                )
 
                 self.tracker.on_ir_event(event == "IRBroken")
 

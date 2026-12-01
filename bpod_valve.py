@@ -446,13 +446,13 @@ class BpodValve:
 
                 self.ir_broken = True
 
-                self.notify("IRBroken", "")
+                self.notify("IRBroken", f"detected={time.time():.6f}")
 
             elif e == self.ir_out_event:
 
                 self.ir_broken = False
 
-                self.notify("IRCleared", "")
+                self.notify("IRCleared", f"detected={time.time():.6f}")
 
     def run_machine(self, packet, duration_s, stop_check):
         """
