@@ -40,6 +40,7 @@ from bpod_valve import BpodValve
 from roi_video_widget import VideoWidget
 from recorder import RecorderThread
 from settings_panel import SettingsPanel
+from ir_test_dialog import IRTestDialog
 from config_writer import update_config_file
 
 # =====================================================
@@ -123,6 +124,7 @@ class MainWindow(QMainWindow):
         self.camera = None
         self.tracker = None
         self.valve = None
+        self.ir_dialog = None
 
         # =====================================
         # Preview
@@ -289,6 +291,7 @@ class MainWindow(QMainWindow):
         self.btnCalibrate = QPushButton("Calibrate Valve")
         self.btnFlush = QPushButton("Start Flush")
         self.btnFlush.setCheckable(True)
+        self.btnTestIR = QPushButton("Test IR Sensors")
         self.btnStart = QPushButton("Start Experiment")
         self.btnStop = QPushButton("Stop Experiment")
 
@@ -321,6 +324,7 @@ class MainWindow(QMainWindow):
         roiLayout.addWidget(self.btnTestReward)
         roiLayout.addWidget(self.btnCalibrate)
         roiLayout.addWidget(self.btnFlush)
+        roiLayout.addWidget(self.btnTestIR)
         roiLayout.addStretch()
 
         experimentLayout = QHBoxLayout()
@@ -406,6 +410,7 @@ class MainWindow(QMainWindow):
         self.btnTestReward.clicked.connect(lambda: self.reward())
         self.btnCalibrate.clicked.connect(self.calibrate_valve)
         self.btnFlush.clicked.connect(self.toggle_flush)
+        self.btnTestIR.clicked.connect(self.test_ir_sensors)
 
         self.valve_event.connect(self.on_valve_event)
         self.btnStart.clicked.connect(self.start_tracking)
@@ -622,8 +627,14 @@ class MainWindow(QMainWindow):
     # =====================================================
 
     def initialize(self):
+        """
+        Connects the camera and the Bpod. Either is optional (handy for
+        debugging): with only one connected its own controls work, but
+        Start Experiment stays blocked until both are present. Pressing
+        Initialize again retries whatever is still missing.
+        """
 
-        if self.camera is not None or self.valve is not None:
+        if self.camera is not None and self.valve is not None:
 
             QMessageBox.information(
                 self,
@@ -633,61 +644,130 @@ class MainWindow(QMainWindow):
 
             return
 
-        try:
+        camera_error = None
 
-            # Create camera object first
-            self.camera = SpinnakerCamera()
+        if self.camera is None:
 
-            # Then initialize hardware
-            self.camera.initialize(
-                fps=self.CAMERA_FPS,
-                exposure_us=self.EXPOSURE_US,
-                gain=self.GAIN
-            )
+            try:
 
-            self.valve = BpodValve(
-                port=self.BPOD_PORT,
-                valve=self.BPOD_VALVE,
-                open_ms=self.VALVE_OPEN_MS,
-                callback=self.valve_event.emit
-            )
+                camera = SpinnakerCamera()
 
-            print(
-                self.valve.describe()
-            )
-
-            #
-            # The camera may not reach the requested rate
-            #
-            if self.camera.fps:
-
-                self.settingsPanel.set_value(
-                    "CAMERA_FPS",
-                    int(round(self.camera.fps))
+                camera.initialize(
+                    fps=self.CAMERA_FPS,
+                    exposure_us=self.EXPOSURE_US,
+                    gain=self.GAIN
                 )
+
+                self.camera = camera
+
+            except Exception as e:
+
+                camera_error = str(e)
+
+                try:
+
+                    camera.close()
+
+                except Exception:
+                    pass
+
+                self.camera = None
+
+        bpod_error = None
+
+        if self.valve is None:
+
+            try:
+
+                self.valve = BpodValve(
+                    port=self.BPOD_PORT,
+                    valve=self.BPOD_VALVE,
+                    open_ms=self.VALVE_OPEN_MS,
+                    callback=self.valve_event.emit
+                )
+
+                print(
+                    self.valve.describe()
+                )
+
+            except Exception as e:
+
+                bpod_error = str(e)
+
+                self.valve = None
+
+        #
+        # The camera may not reach the requested rate
+        #
+        if self.camera is not None and self.camera.fps:
+
+            self.settingsPanel.set_value(
+                "CAMERA_FPS",
+                int(round(self.camera.fps))
+            )
+
+        if self.camera is not None and self.valve is not None:
 
             self.statusLabel.setText(
                 "Camera + Bpod Connected"
             )
 
-        except Exception as e:
+            return
 
-            #
-            # Release whatever was opened so Initialize can be retried
-            #
-            if self.camera is not None:
+        missing = []
 
-                self.camera.close()
+        if self.camera is None:
 
-                self.camera = None
+            missing.append(f"Camera: {camera_error}")
 
-            self.valve = None
+        if self.valve is None:
+
+            missing.append(f"Bpod: {bpod_error}")
+
+        if self.camera is None and self.valve is None:
+
+            self.statusLabel.setText(
+                "Nothing connected - experiment disabled"
+            )
 
             QMessageBox.critical(
                 self,
                 "Initialization Error",
-                str(e)
+                "\n\n".join(missing)
             )
+
+            return
+
+        if self.camera is None:
+
+            self.statusLabel.setText(
+                "Bpod connected, NO CAMERA - experiment disabled"
+            )
+
+            usable = (
+                "Valve and IR sensor tests work. Preview, background "
+                "capture and experiments need the camera."
+            )
+
+        else:
+
+            self.statusLabel.setText(
+                "Camera connected, NO BPOD - experiment disabled"
+            )
+
+            usable = (
+                "Preview, background capture and ROI drawing work. "
+                "Valve / IR tests and experiments need the Bpod."
+            )
+
+        QMessageBox.warning(
+            self,
+            "Partial initialization",
+            "\n\n".join(missing)
+            + "\n\n"
+            + usable
+            + "\nPress Initialize again once it is connected."
+        )
 
     # =====================================================
     # PREVIEW
@@ -1016,12 +1096,15 @@ class MainWindow(QMainWindow):
         if self.preview_running:
             self.stop_preview()
 
-        if self.camera is None:
+        if self.camera is None or self.valve is None:
 
             QMessageBox.warning(
                 self,
                 "Warning",
-                "Initialize first."
+                "Cannot start: the camera is not connected. "
+                "Initialize with both camera and Bpod first."
+                if self.camera is None else
+                "Cannot start: Bpod is not connected. Initialize first."
             )
 
             return
@@ -1476,7 +1559,47 @@ class MainWindow(QMainWindow):
 
             self.valve.stop_flush()
 
+    def test_ir_sensors(self):
+
+        if self.valve is None:
+
+            self.statusLabel.setText(
+                "Test IR Sensors: Bpod not connected (Initialize first)"
+            )
+
+            return
+
+        if self.ir_dialog is None:
+
+            self.ir_dialog = IRTestDialog(self.valve, self)
+
+            self.ir_dialog.finished.connect(self.ir_dialog_closed)
+
+            self.ir_dialog.resize(700, 340)
+
+        self.ir_dialog.show()
+
+        self.ir_dialog.raise_()
+
+    def ir_dialog_closed(self):
+
+        self.ir_dialog = None
+
     def on_valve_event(self, event, details):
+
+        if self.ir_dialog is not None:
+
+            self.ir_dialog.on_valve_event(event, details)
+
+        if event in ("IRBroken", "IRCleared"):
+
+            if self.tracker is not None:
+
+                self.tracker.on_ir_event(event == "IRBroken")
+
+        if event == "IRMonitorError":
+
+            self.statusLabel.setText(f"IR monitor stopped: {details}")
 
         self.log_event(
             event,

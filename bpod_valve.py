@@ -45,15 +45,19 @@ def build_valve_state_machine(
     Returns the bytes for the 'C' (load state machine) command.
 
     valve_channel: 0-based index of the valve in the hardware's output
-    channel list. Mirrors SendStateMachine.m for nStates = 1 with no
+    channel list (None = do not open any valve). Mirrors SendStateMachine.m for nStates = 1 with no
     global timers, counters or conditions.
     """
 
     n_states = 1
 
     # Output matrix for the one state: [nDifferences, channel, value];
-    # 16-bit entries on state machine r2+ (machine type 4)
-    output = [1, valve_channel, 1]
+    # 16-bit entries on state machine r2+ (machine type 4).
+    # valve_channel=None -> no outputs (input-monitoring machine).
+    if valve_channel is None:
+        output = [0]
+    else:
+        output = [1, valve_channel, 1]
 
     if machine_type == 4:
         output_bytes = struct.pack(f"<{len(output)}H", *output)
@@ -131,12 +135,15 @@ class BpodValve:
         port=config.BPOD_PORT,
         valve=config.BPOD_VALVE,
         open_ms=config.VALVE_OPEN_MS,
-        callback=None
+        callback=None,
+        ir_port=config.IR_PORT
     ):
         """
         callback(event_name, details), if given, is called FROM THE
         WORKER THREAD when a pulse finishes ("ValveOpened") or fails
-        ("ValveError"). Use a Qt signal to hop to the GUI thread.
+        ("ValveError"), and when the IR beam on `ir_port` is broken
+        ("IRBroken") or restored ("IRCleared"). Use a Qt signal to hop to
+        the GUI thread.
         """
 
         self.callback = callback
@@ -158,11 +165,32 @@ class BpodValve:
 
         self.flushing = False
 
+        # IR beam-break monitoring (behavior port `ir_port`). The monitor
+        # thread keeps an event-only state machine running whenever no
+        # valve pulse needs the serial port.
+        self.ir_port = ir_port
+
+        self.ir_broken = False
+
+        self.want_io = 0                # pulse threads waiting for the port
+
+        self.want_io_lock = threading.Lock()
+
+        self.monitor_stop = threading.Event()
+
+        self.monitor_thread = None
+
         self.connect(port)
 
         self.read_hardware()
 
         self.set_valve(valve)
+
+        self.set_ir_port(ir_port)
+
+        self.enable_inputs()
+
+        self.start_monitor()
 
     # -------------------------------------------------
     # CONNECTION
@@ -300,7 +328,7 @@ class BpodValve:
 
         self.cycle_frequency = 1000000.0 / cycle_period
 
-        self.read_exact(1)                      # max serial events
+        self.max_serial_events = self.read_exact(1)[0]
 
         if self.firmware > 22:
 
@@ -342,6 +370,57 @@ class BpodValve:
 
         self.valve_channel = valves[valve - 1]
 
+    def enable_inputs(self):
+        """
+        Enable every input channel so port events are reported
+        ('E' + one flag per input; the Bpod answers with 1).
+        """
+
+        self.ser.reset_input_buffer()
+
+        self.ser.write(b"E" + bytes([1] * len(self.inputs)))
+
+        if self.read_exact(1)[0] != 1:
+
+            raise BpodError("Bpod did not acknowledge input enable")
+
+    def set_ir_port(self, port):
+        """
+        Event codes of behavior port `port` (1-based). Events follow the
+        input-channel order: the serial ("U") channels share
+        max_serial_events between them, X / Z channels add none, and
+        every BNC / wire / port channel has two (Port In = beam broken,
+        Out = restored). Verified on hardware (r2, firmware v23): Port 1
+        reports 109 (broken) / 110 (restored).
+        """
+
+        offset = self.max_serial_events
+
+        n_port = 0
+
+        for c in self.inputs:
+
+            if c == "P":
+
+                n_port += 1
+
+                if n_port == port:
+
+                    self.ir_in_event = offset
+
+                    self.ir_out_event = offset + 1
+
+                    return
+
+            if c in "BWP":
+
+                offset += 2
+
+        raise BpodError(
+            f"Behavior port {port} does not exist; this Bpod has "
+            f"{self.inputs.count('P')} ports."
+        )
+
     def describe(self):
 
         names = {2: "r0.7-1.0", 3: "r2", 4: "r2+"}
@@ -355,6 +434,104 @@ class BpodValve:
     # -------------------------------------------------
     # REWARD
     # -------------------------------------------------
+
+    def handle_events(self, events):
+        """
+        Report IR beam transitions found in a batch of event codes.
+        """
+
+        for e in events:
+
+            if e == self.ir_in_event:
+
+                self.ir_broken = True
+
+                self.notify("IRBroken", "")
+
+            elif e == self.ir_out_event:
+
+                self.ir_broken = False
+
+                self.notify("IRCleared", "")
+
+    def run_machine(self, packet, duration_s, stop_check):
+        """
+        Blocking: load + run a state machine and read its events until
+        the exit. stop_check() -> True aborts it (returns None). Returns
+        the Bpod-measured duration (s). Caller holds io_lock.
+        """
+
+        self.ser.reset_input_buffer()
+
+        self.ser.write(packet)
+
+        self.ser.write(b"R")
+
+        if self.read_exact(1)[0] != 1:
+
+            raise BpodError(
+                "Bpod did not acknowledge the state machine"
+            )
+
+        start_us = struct.unpack("<Q", self.read_exact(8))[0]
+
+        deadline = time.time() + duration_s + 3
+
+        done = False
+
+        while not done:
+
+            if stop_check():
+
+                # Abort ends the state machine, which closes the valve
+                self.ser.write(b"X")
+
+                time.sleep(0.1)
+
+                self.ser.reset_input_buffer()
+
+                return None
+
+            if time.time() > deadline:
+
+                # Abort the trial rather than leave it running
+                self.ser.write(b"X")
+
+                raise BpodError(
+                    "Bpod trial did not finish (aborted)"
+                )
+
+            if self.ser.in_waiting < 2:
+
+                time.sleep(0.001)
+
+                continue
+
+            op, count = self.read_exact(2)
+
+            if op == 1:
+
+                size = count + (4 if self.live_timestamps else 0)
+
+                events = self.read_exact(size)[:count]
+
+                self.handle_events(events)
+
+                done = EXIT_EVENT in events
+
+            elif op == 2:
+
+                pass        # soft code, nothing to read
+
+            else:
+
+                raise BpodError(f"Unexpected Bpod op code {op}")
+
+        trailer = self.read_exact(12)
+
+        end_us = struct.unpack("<Q", trailer[4:12])[0]
+
+        return (end_us - start_us) / 1e6
 
     def run_pulse(self, duration_s):
         """
@@ -371,77 +548,88 @@ class BpodValve:
             self.n_global_timers
         )
 
-        with self.io_lock:
+        # Make the monitor machine release the port
+        with self.want_io_lock:
 
-            self.ser.reset_input_buffer()
+            self.want_io += 1
 
-            self.ser.write(packet)
+        try:
 
-            self.ser.write(b"R")
+            with self.io_lock:
 
-            if self.read_exact(1)[0] != 1:
-
-                raise BpodError(
-                    "Bpod did not acknowledge the state machine"
+                return self.run_machine(
+                    packet,
+                    duration_s,
+                    self.abort_event.is_set
                 )
 
-            start_us = struct.unpack("<Q", self.read_exact(8))[0]
+        finally:
 
-            deadline = time.time() + duration_s + 3
+            with self.want_io_lock:
 
-            done = False
+                self.want_io -= 1
 
-            while not done:
+    # -------------------------------------------------
+    # IR MONITOR
+    # -------------------------------------------------
 
-                if self.abort_event.is_set():
+    def start_monitor(self):
 
-                    # Abort ends the state machine, which closes the valve
-                    self.ser.write(b"X")
+        self.monitor_stop.clear()
 
-                    time.sleep(0.2)
+        self.monitor_thread = threading.Thread(
+            target=self.monitor_loop,
+            daemon=True
+        )
 
-                    self.ser.reset_input_buffer()
+        self.monitor_thread.start()
 
-                    return None
+    def monitor_loop(self):
+        """
+        Keeps an event-only state machine running so port events are
+        streamed whenever no pulse is using the Bpod.
+        """
 
-                if time.time() > deadline:
+        packet = build_valve_state_machine(
+            config.IR_MONITOR_SLICE_S,
+            None,
+            self.machine_type,
+            self.firmware,
+            self.cycle_frequency,
+            self.n_global_timers
+        )
 
-                    # Abort the trial rather than leave it running
-                    self.ser.write(b"X")
+        def should_stop():
 
-                    raise BpodError(
-                        "Bpod trial did not finish (aborted)"
-                    )
+            return self.monitor_stop.is_set() or self.want_io > 0
 
-                if self.ser.in_waiting < 2:
+        try:
 
-                    time.sleep(0.001)
+            while not self.monitor_stop.is_set():
+
+                if self.want_io > 0:
+
+                    time.sleep(0.005)
 
                     continue
 
-                op, count = self.read_exact(2)
+                with self.io_lock:
 
-                if op == 1:
+                    if should_stop():
 
-                    size = count + (4 if self.live_timestamps else 0)
+                        continue
 
-                    events = self.read_exact(size)[:count]
+                    self.run_machine(
+                        packet,
+                        config.IR_MONITOR_SLICE_S,
+                        should_stop
+                    )
 
-                    done = EXIT_EVENT in events
+        except Exception as e:
 
-                elif op == 2:
+            print(f"IR monitor failed: {e}")
 
-                    pass        # soft code, nothing to read
-
-                else:
-
-                    raise BpodError(f"Unexpected Bpod op code {op}")
-
-            trailer = self.read_exact(12)
-
-            end_us = struct.unpack("<Q", trailer[4:12])[0]
-
-        return (end_us - start_us) / 1e6
+            self.notify("IRMonitorError", str(e))
 
     def notify(self, event, details):
 
@@ -649,7 +837,13 @@ class BpodValve:
 
         self.abort_event.set()
 
+        self.monitor_stop.set()
+
         try:
+
+            if self.monitor_thread is not None:
+
+                self.monitor_thread.join(timeout=5)
 
             if self.thread is not None:
 

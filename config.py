@@ -90,8 +90,12 @@ TRACK_LOST_GRACE_S = 0.2
 DWELL_TIME_S = 0.5
 REWARD_LOCKOUT_S = 2.0
 
+# Trial cycle: green ROI (dwell) -> reward -> mouse breaks the IR beam at
+# the reward port -> beam clears -> next trial is armed. The red ROI no
+# longer gates trials; entries are only logged for post hoc analysis.
 STATE_WAIT_GREEN = "WAIT_FOR_GREEN"
-STATE_WAIT_RED = "WAIT_FOR_RED"
+STATE_WAIT_IR_BREAK = "WAIT_FOR_IR_BREAK"
+STATE_WAIT_IR_CLEAR = "WAIT_FOR_IR_CLEAR"
 
 # =====================================================
 # BPOD VALVE (direct USB serial control, no MATLAB / Arduino)
@@ -105,6 +109,16 @@ BPOD_VALVE = 1
 
 # How long the valve opens per reward. Timed by the Bpod itself.
 VALVE_OPEN_MS = 500
+
+# Behavior port (1-based) with the IR beam break (Port Interface Board).
+# "Port In" = beam broken. The Bpod reports it as a digital event.
+IR_PORT = 1
+
+# The IR monitor state machine is reloaded this often (seconds)
+IR_MONITOR_SLICE_S = 30
+
+# Test IR Sensors plot: seconds of history shown
+IR_PLOT_WINDOW_S = 10
 
 # Calibrate Valve: number of openings (each VALVE_OPEN_MS long) and the
 # closed time between them
