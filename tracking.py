@@ -637,6 +637,36 @@ class TrackingThread(QThread):
     # REWARD STATE MACHINE
     # =====================================================
 
+    def on_ir_event(self, broken):
+        """
+        IR beam at the reward port changed (called from the GUI
+        thread). Beam broken, then cleared, arms the next trial.
+        """
+
+        if (
+            broken
+            and
+            self.reward_state == config.STATE_WAIT_IR_BREAK
+        ):
+
+            self.reward_state = config.STATE_WAIT_IR_CLEAR
+
+        elif (
+            not broken
+            and
+            self.reward_state == config.STATE_WAIT_IR_CLEAR
+        ):
+
+            self.reward_state = config.STATE_WAIT_GREEN
+
+            self.green_entry_time = None
+
+            self.log_event.emit(
+                "RewardState",
+                f"{config.STATE_WAIT_GREEN}, "
+                f"Frame={self.frame_number}"
+            )
+
     def process_mouse(self, current_time, x, y):
         """
         x, y = None when the object is not detected.
@@ -667,11 +697,13 @@ class TrackingThread(QThread):
         inside_roi1 = self.inside(self.roi1, x, y)
         inside_roi2 = self.inside(self.roi2, x, y)
 
-        roi2_entry = (
-            inside_roi2
-            and
-            not self.was_in_roi2
-        )
+        # Red ROI no longer gates trials; entries are logged only
+        if inside_roi2 and not self.was_in_roi2:
+
+            self.log_event.emit(
+                "RedEntry",
+                f"Frame={self.frame_number}"
+            )
 
         # ============================
         # WAIT FOR GREEN
@@ -707,12 +739,12 @@ class TrackingThread(QThread):
 
                     self.last_reward = current_time
 
-                    self.reward_state = config.STATE_WAIT_RED
+                    self.reward_state = config.STATE_WAIT_IR_BREAK
 
                     self.log_event.emit(
                         "RewardState",
                         (
-                            f"{config.STATE_WAIT_RED}, "
+                            f"{config.STATE_WAIT_IR_BREAK}, "
                             f"Frame={self.frame_number}, "
                             f"Dwell={dwell:.3f}"
                         )
@@ -724,30 +756,7 @@ class TrackingThread(QThread):
 
                 self.green_entry_time = None
 
-        # ============================
-        # WAIT FOR RED
-        # ============================
-
-        elif self.reward_state == config.STATE_WAIT_RED:
-
-            if roi2_entry:
-
-                self.log_event.emit(
-                    "RedEntry",
-                    f"Frame={self.frame_number}"
-                )
-
-                self.reward_state = config.STATE_WAIT_GREEN
-
-                self.log_event.emit(
-                    "RewardState",
-                    (
-                        f"{config.STATE_WAIT_GREEN}, "
-                        f"Frame={self.frame_number}"
-                    )
-                )
-
-                self.green_entry_time = None
+        # Waiting states for the IR beam are advanced by on_ir_event()
 
         # ============================
         # SAVE OCCUPANCY STATE
