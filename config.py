@@ -90,6 +90,12 @@ TRACK_LOST_GRACE_S = 0.2
 DWELL_TIME_S = 0.5
 REWARD_LOCKOUT_S = 2.0
 
+# The experiment stops automatically after this many trials (= rewards
+# earned); the last trial ends at its IR beam break at the reward port. It
+# also stops after MAX_SESSION_HOURS, whichever comes first
+TOTAL_TRIALS = 50
+MAX_SESSION_HOURS = 3.0
+
 # Trial cycle: green ROI (dwell) -> reward -> mouse breaks the IR beam at
 # the reward port -> beam clears -> next trial is armed. The red ROI no
 # longer gates trials; entries are only logged for post hoc analysis.

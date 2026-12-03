@@ -29,6 +29,7 @@ from PyQt5.QtGui import (
 from PyQt5.QtCore import (
     Qt,
     QThread,
+    QTimer,
     pyqtSignal
 )
 
@@ -147,6 +148,15 @@ class MainWindow(QMainWindow):
 
         self.rewards = 0
 
+        # Completed trials this experiment, and why it was stopped
+        self.trials_done = 0
+        self.last_trial = False
+        self.stop_reason = ""
+
+        self.session_timer = QTimer(self)
+        self.session_timer.setSingleShot(True)
+        self.session_timer.timeout.connect(self.on_time_limit)
+
         # =====================================
         # Recording
         # =====================================
@@ -191,6 +201,9 @@ class MainWindow(QMainWindow):
 
         self.DWELL_TIME = config.DWELL_TIME_S
         self.REWARD_LOCKOUT = config.REWARD_LOCKOUT_S
+
+        self.TOTAL_TRIALS = config.TOTAL_TRIALS
+        self.MAX_SESSION_HOURS = config.MAX_SESSION_HOURS
 
         self.VALVE_OPEN_MS = config.VALVE_OPEN_MS
         self.CALIBRATE_PULSES = config.CALIBRATE_PULSES
@@ -255,6 +268,10 @@ class MainWindow(QMainWindow):
             "Rewards: 0"
         )
 
+        self.trialLabel = QLabel(
+            f"Trials: 0 / {self.TOTAL_TRIALS}"
+        )
+
         self.fpsLabel = QLabel(
             "FPS: 0"
         )
@@ -308,6 +325,8 @@ class MainWindow(QMainWindow):
         statusLayout.addStretch()
         statusLayout.addWidget(self.fpsLabel)
         statusLayout.addSpacing(20)
+        statusLayout.addWidget(self.trialLabel)
+        statusLayout.addSpacing(20)
         statusLayout.addWidget(self.rewardLabel)
 
         acquisitionLayout = QHBoxLayout()
@@ -359,6 +378,8 @@ class MainWindow(QMainWindow):
             "TRACK_LOST_GRACE_S": self.TRACK_LOST_GRACE_S,
             "DWELL_TIME_S": self.DWELL_TIME,
             "REWARD_LOCKOUT_S": self.REWARD_LOCKOUT,
+            "TOTAL_TRIALS": self.TOTAL_TRIALS,
+            "MAX_SESSION_HOURS": self.MAX_SESSION_HOURS,
             "VALVE_OPEN_MS": self.VALVE_OPEN_MS,
             "CALIBRATE_PULSES": self.CALIBRATE_PULSES,
             "NUM_BACKGROUND_FRAMES": self.NUM_BACKGROUND_FRAMES
@@ -538,6 +559,18 @@ class MainWindow(QMainWindow):
 
                 if self.tracker:
                     self.tracker.lockout = value
+
+            elif key == "TOTAL_TRIALS":
+
+                self.TOTAL_TRIALS = value
+
+                self.update_trial_label()
+
+                self.check_trial_limit()
+
+            elif key == "MAX_SESSION_HOURS":
+
+                self.MAX_SESSION_HOURS = value
 
             elif key == "VALVE_OPEN_MS":
 
@@ -1330,7 +1363,7 @@ class MainWindow(QMainWindow):
 
         self.tracker.threshold_ready.connect(self.show_threshold)
 
-        self.tracker.reward_signal.connect(self.reward)
+        self.tracker.reward_signal.connect(self.on_tracker_reward)
 
         self.tracker.tracking_data.connect(self.log_tracking)
 
@@ -1358,14 +1391,34 @@ class MainWindow(QMainWindow):
         # Log experiment start, then start tracking
         #
         self.log_event(
-            "ExperimentStart"
+            "ExperimentStart",
+            f"total_trials={self.TOTAL_TRIALS}, "
+            f"max_hours={self.MAX_SESSION_HOURS}"
+        )
+
+        self.trials_done = 0
+
+        self.last_trial = False
+
+        self.stop_reason = ""
+
+        self.update_trial_label()
+
+        self.session_timer.start(
+            int(self.MAX_SESSION_HOURS * 3600 * 1000)
         )
 
         self.tracker.start()
 
         #
-        # The video file is written at a fixed rate
+        # The video file is written at a fixed rate; the time limit
+        # is armed at start
         #
+        self.settingsPanel.set_enabled(
+            "MAX_SESSION_HOURS",
+            False
+        )
+
         self.settingsPanel.set_enabled(
             "CAMERA_FPS",
             False
@@ -1384,6 +1437,8 @@ class MainWindow(QMainWindow):
 
         if self.tracker is None:
             return
+
+        self.session_timer.stop()
 
         self.tracker.stop()
 
@@ -1456,6 +1511,11 @@ class MainWindow(QMainWindow):
             True
         )
 
+        self.settingsPanel.set_enabled(
+            "MAX_SESSION_HOURS",
+            True
+        )
+
         if slow:
 
             self.statusLabel.setText(
@@ -1474,8 +1534,89 @@ class MainWindow(QMainWindow):
         else:
 
             self.statusLabel.setText(
+                f"Tracking Stopped - {self.stop_reason}"
+                if self.stop_reason else
                 "Tracking Stopped"
             )
+
+    # =====================================================
+    # SESSION LIMITS (total trials / maximum duration)
+    # =====================================================
+
+    def update_trial_label(self):
+
+        self.trialLabel.setText(
+            f"Trials: {self.trials_done} / {self.TOTAL_TRIALS}"
+        )
+
+    def on_tracker_reward(self):
+        """
+        Reward earned by the animal (not the Test Reward button). Each
+        reward is one trial toward TOTAL_TRIALS.
+        """
+
+        if not self.reward():
+            return
+
+        self.trials_done += 1
+
+        self.update_trial_label()
+
+        self.check_trial_limit()
+
+    def check_trial_limit(self):
+        """
+        The total number of rewards is reached (or TOTAL_TRIALS was
+        lowered to what has been earned). The trial in progress ends at
+        its IR beam break at the reward port, so wait for that break;
+        if no trial is in progress, stop now.
+        """
+
+        if self.tracker is None or self.trials_done < self.TOTAL_TRIALS:
+            return
+
+        if self.tracker.reward_state == config.STATE_WAIT_IR_BREAK:
+
+            self.last_trial = True
+
+        else:
+
+            self.finish_trials()
+
+    def finish_trials(self):
+
+        if self.stop_reason:
+            return
+
+        self.stop_reason = (
+            f"all {self.trials_done} trials (rewards) completed"
+        )
+
+        self.log_event(
+            "TrialLimitReached",
+            f"{self.trials_done} of {self.TOTAL_TRIALS}"
+        )
+
+        # Let the current event handler finish before shutting down
+        QTimer.singleShot(0, self.stop_tracking)
+
+    def on_time_limit(self):
+
+        if self.tracker is None or self.stop_reason:
+            return
+
+        self.stop_reason = (
+            f"{self.MAX_SESSION_HOURS:g} h time limit reached "
+            f"({self.trials_done} trials completed)"
+        )
+
+        self.log_event(
+            "TimeLimitReached",
+            f"{self.MAX_SESSION_HOURS:g} h, "
+            f"{self.trials_done} trials completed"
+        )
+
+        self.stop_tracking()
 
     # =====================================================
     # REWARD
@@ -1489,10 +1630,10 @@ class MainWindow(QMainWindow):
                 "Reward not sent: Bpod not connected"
             )
 
-            return
+            return False
 
         if not self.valve.pulse():
-            return
+            return False
 
         self.rewards += 1
 
@@ -1508,6 +1649,8 @@ class MainWindow(QMainWindow):
         print(
             f"Reward #{self.rewards}"
         )
+
+        return True
 
     def calibrate_valve(self):
 
@@ -1607,6 +1750,8 @@ class MainWindow(QMainWindow):
 
             self.ir_dialog.on_valve_event(event, details)
 
+        trial_done = False
+
         if event in ("IRBroken", "IRCleared"):
 
             # Frame number ties the beam event to the video
@@ -1616,7 +1761,17 @@ class MainWindow(QMainWindow):
                     f"Frame={self.tracker.frame_number}, {details}"
                 )
 
+                before = self.tracker.reward_state
+
                 self.tracker.on_ir_event(event == "IRBroken")
+
+                # A trial ends at the first IR break after the reward
+                trial_done = (
+                    before == config.STATE_WAIT_IR_BREAK
+                    and
+                    self.tracker.reward_state
+                    == config.STATE_WAIT_IR_CLEAR
+                )
 
         if event == "IRMonitorError":
 
@@ -1626,6 +1781,11 @@ class MainWindow(QMainWindow):
             event,
             details
         )
+
+        # The trial of the last reward ends at its IR beam break
+        if trial_done and self.last_trial:
+
+            self.finish_trials()
 
         if event in ("ValveCalibrated", "ValveFlushEnded", "ValveError"):
 
