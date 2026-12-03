@@ -31,7 +31,7 @@ roiColors = [0 0.8 0;               % ROI1 green
 roiLineWidth = 3;
 trajCmapEnds = [0 0 0.6;            % trajectory colormap: first trial dark blue
                 0.4 0.9 1];         %                      last trial light cyan
-startColor = [0 0 0];              % trial start marker (black)
+startColor = [0 0 0];               % trial start marker (black)
 endColor   = [1 0 1];               % trial end / IR break marker (magenta)
 
 % Running speed (cm/s) and learning regression
