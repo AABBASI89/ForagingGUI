@@ -34,6 +34,15 @@ trajCmapEnds = [0 0 0.6;            % trajectory colormap: first trial dark blue
 startColor = [0 0 0];              % trial start marker (black)
 endColor   = [1 0 1];               % trial end / IR break marker (magenta)
 
+% Running speed (cm/s) and learning regression
+speedSmoothS   = 0.1;                % position smoothing window before differencing (s)
+speedMax       = 40;                 % upper edge of speed histograms (cm/s)
+speedBinWidth  = 1;                  % speed histogram bin width (cm/s)
+epochColors    = [0.2 0.4 0.8;       % start -> green ROI
+                  0.6 0.2 0.7];      % green ROI -> IR break
+mouseColors    = [0 0.45 0.74;       % one color per session / mouse
+                  0.93 0.55 0.1];
+
 stateGreen   = 'WAIT_FOR_GREEN';
 stateIRBreak = 'WAIT_FOR_IR_BREAK';
 stateIRClear = 'WAIT_FOR_IR_CLEAR';
@@ -135,7 +144,12 @@ for s = 1:nS
     tr = struct('trial', {}, 'startFrame', {}, 'endFrame', {}, 'startTime', {}, ...
         'endTime', {}, 'duration', {}, 'frame', {}, 'time', {}, 'x', {}, 'y', {}, ...
         'tracked', {}, 'xyTracked', {}, 'xyCm', {}, 'insideGreen', {}, ...
-        'tStartToGreen', {}, 'tGreenToIR', {});
+        'tStartToGreen', {}, 'tGreenToIR', {}, 'speed', {}, ...
+        'speedStartToGreen', {}, 'speedGreenToIR', {}, ...
+        'medSpeedStartToGreen', {}, 'medSpeedGreenToIR', {});
+
+    % Frames used to smooth positions before computing speed
+    smoothFrames = max(1, round(speedSmoothS / median(diff(T.Timestamp(1:min(end, 20000))))));
 
     for k = 1:numel(startIdx)
         i0 = startIdx(k);
@@ -171,6 +185,22 @@ for s = 1:nS
             tr(n).tStartToGreen = tr(n).time(g);
             tr(n).tGreenToIR    = tr(n).duration - tr(n).time(g);
         end
+
+        % Running speed (cm/s) per frame, split at the first green entry.
+        % Dropout frames give NaN, not -1 positions.
+        tr(n).speed = frameSpeed(tr(n).x, tr(n).y, tr(n).tracked, ...
+            tr(n).time, cmPerPx, smoothFrames);
+        if isempty(g)
+            tr(n).speedStartToGreen = [];
+            tr(n).speedGreenToIR    = [];
+        else
+            tr(n).speedStartToGreen = tr(n).speed(1:g);
+            tr(n).speedGreenToIR    = tr(n).speed(g+1:end);
+        end
+        tr(n).medSpeedStartToGreen = median(tr(n).speedStartToGreen, 'omitnan');
+        tr(n).medSpeedGreenToIR    = median(tr(n).speedGreenToIR,    'omitnan');
+        if isempty(tr(n).medSpeedStartToGreen), tr(n).medSpeedStartToGreen = NaN; end
+        if isempty(tr(n).medSpeedGreenToIR),    tr(n).medSpeedGreenToIR    = NaN; end
     end
     trials{s} = tr;
     fprintf('%s: %d trials parsed (median duration %.1f s)\n', ...
@@ -261,4 +291,97 @@ for s = 1:nS
     end
 end
 
-%%
+%% ---- Plot running speed distributions -----------------------------------
+% Per session: for each trial, the distribution of running speed (cm/s)
+% (1) from trial onset to first green ROI entry, (2) from green ROI entry to
+% the first IR break. Rows of the heat maps are trials; the bottom row pools
+% all trials.
+edges   = 0:speedBinWidth:speedMax;
+centers = edges(1:end-1) + speedBinWidth/2;
+fields  = {'speedStartToGreen', 'speedGreenToIR'};
+epochNames = {'Trial onset to green ROI', 'Green ROI to IR break'};
+
+figure('Name', 'Running speed distributions', 'Color', 'w');
+tiledlayout(3, nS, 'TileSpacing', 'compact');
+
+for s = 1:nS
+    tr = trials{s};
+    for e = 1:2
+        % trials x speed-bin matrix of probabilities
+        M = zeros(numel(tr), numel(centers));
+        for k = 1:numel(tr)
+            v = tr(k).(fields{e});
+            v = min(v(~isnan(v)), speedMax - eps);
+            if ~isempty(v), M(k,:) = histcounts(v, edges, 'Normalization', 'probability'); end
+        end
+        nexttile((e-1)*nS + s);
+        imagesc(centers, 1:numel(tr), M);
+        axis xy; colormap(gca, flipud(gray)); cb = colorbar; cb.Label.String = 'Probability';
+        xlabel('Speed (cm/s)'); ylabel('Trial');
+        title(sprintf('%s: %s', sessions{s}, epochNames{e}), 'Interpreter', 'none');
+    end
+
+    % Pooled distributions for the two epochs
+    nexttile(2*nS + s); hold on;
+    for e = 1:2
+        v = vertcat(tr.(fields{e}));
+        v = min(v(~isnan(v)), speedMax - eps);
+        histogram(v, edges, 'Normalization', 'probability', 'DisplayStyle', 'stairs', ...
+            'EdgeColor', epochColors(e,:), 'LineWidth', 2);
+    end
+    xlabel('Speed (cm/s)'); ylabel('Probability');
+    legend(epochNames, 'Location', 'northeast', 'Box', 'off');
+    title(sprintf('%s: all trials pooled', sessions{s}), 'Interpreter', 'none');
+end
+
+%% ---- Learning regression across mice ------------------------------------
+% Trial number vs timing and speed, one color per session (mouse), with a
+% least-squares line per mouse. Times are regressed on log10 (heavy-tailed);
+% slope, r and p (Pearson, via corrcoef) are given in the legend.
+metrics = { ...
+    'duration',             'Total trial duration (s)',          true;
+    'tStartToGreen',        'Trial onset to green ROI (s)',      true;
+    'tGreenToIR',           'Green ROI to IR break (s)',         true;
+    'medSpeedStartToGreen', 'Median speed, onset to green (cm/s)', false;
+    'medSpeedGreenToIR',    'Median speed, green to IR (cm/s)',  false};
+
+figure('Name', 'Learning regression', 'Color', 'w');
+tiledlayout(2, 3, 'TileSpacing', 'compact');
+
+for m = 1:size(metrics, 1)
+    nexttile; hold on;
+    useLog = metrics{m,3};
+    h = gobjects(1, nS);  labels = cell(1, nS);
+    for s = 1:nS
+        x = [trials{s}.trial];
+        y = [trials{s}.(metrics{m,1})];
+        ok = ~isnan(y) & (~useLog | y > 0);
+        x = x(ok);  y = y(ok);
+        plot(x, y, 'o', 'Color', mouseColors(s,:), 'MarkerSize', 4);
+        if numel(x) < 3, labels{s} = sprintf('%s: n<3', sessions{s}); h(s) = plot(NaN, NaN, '-', 'Color', mouseColors(s,:)); continue; end
+        yf = y;  if useLog, yf = log10(y); end
+        p = polyfit(x, yf, 1);
+        [R, P] = corrcoef(x, yf);
+        xx = linspace(min(x), max(x), 50);
+        yy = polyval(p, xx);  if useLog, yy = 10.^yy; end
+        h(s) = plot(xx, yy, '-', 'Color', mouseColors(s,:), 'LineWidth', 2);
+        labels{s} = sprintf('%s: slope %+.3g, r=%.2f, p=%.2g', sessions{s}, p(1), R(1,2), P(1,2));
+    end
+    if useLog, set(gca, 'YScale', 'log'); end
+    xlabel('Trial number'); ylabel(metrics{m,2});
+    legend(h, labels, 'Location', 'best', 'Box', 'off', 'FontSize', 7, 'Interpreter', 'none');
+    box on;
+end
+
+%% ---- Local functions ----------------------------------------------------
+function v = frameSpeed(xPx, yPx, tracked, t, cmPerPx, smoothFrames)
+% Running speed (cm/s) for every frame of a trial. Positions are converted
+% to cm, untracked frames (x = y = -1) become NaN, positions are smoothed
+% with a moving mean, then differenced between consecutive frames. Frames
+% next to a dropout have no speed (NaN). v(1) is NaN.
+    x = xPx(:) * cmPerPx;  y = yPx(:) * cmPerPx;
+    x(~tracked) = NaN;     y(~tracked) = NaN;
+    xs = movmean(x, smoothFrames, 'omitnan');  xs(~tracked) = NaN;
+    ys = movmean(y, smoothFrames, 'omitnan');  ys(~tracked) = NaN;
+    v = [NaN; hypot(diff(xs), diff(ys)) ./ diff(t(:))];
+end
