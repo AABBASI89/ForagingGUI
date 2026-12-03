@@ -1339,6 +1339,22 @@ class MainWindow(QMainWindow):
         self.tracker.fps_ready.connect(self.update_fps)
 
         #
+        # Record the ROIs in effect at the start of the session so
+        # roi_history.csv is a complete record (later edits are appended)
+        #
+        for roi_name, roi in (
+            ("ROI1", self.roi1),
+            ("ROI2", self.roi2)
+        ):
+
+            if roi:
+
+                self.log_roi_update(
+                    roi_name,
+                    roi
+                )
+
+        #
         # Log experiment start, then start tracking
         #
         self.log_event(
