@@ -1,0 +1,217 @@
+%% analyze_tracking.m
+% Author - Aamir Abbasi
+% Dropout statistics, per-trial parsing and trajectory plots for ForagingGUI
+% tracking.csv files.
+%
+% Trial definition: begins when RewardState enters WAIT_FOR_GREEN and ends
+% at the first IR break (first frame of WAIT_FOR_IR_CLEAR after it).
+
+clear; clc; close all;
+set(0, 'DefaultFigureWindowStyle', 'normal');
+
+% ---- Settings -----------------------------------------------------------
+dataRoot   = 'C:\Users\aabbas68\ForagingGUI\Data';   % folder holding session folders
+sessions   = {'20261202_121710', '20261202_153445'}; % session folder names
+trackFile  = 'tracking.csv';                         % file name inside each session
+longDropFrames = 30;                                 % "long" dropout threshold (frames)
+invertY    = true;                                   % camera coordinates: y grows downward
+
+% ROIs drawn as green boxes on the trajectory plots: [X Y Width Height] in px
+roiNames = {'ROI1', 'ROI2'};
+roiRects = [832  549  282  367;     % ROI1
+            612 1253  208  179];    % ROI2
+roiColors = [0 0.8 0;               % ROI1 green
+             1 0   0];              % ROI2 red
+roiLineWidth = 3;
+trajCmapEnds = [0 0 0.6;            % trajectory colormap: first trial dark blue
+                0.4 0.9 1];         %                      last trial light cyan
+startColor = [0 0 0];              % trial start marker (black)
+endColor   = [1 0 1];               % trial end / IR break marker (magenta)
+
+stateGreen   = 'WAIT_FOR_GREEN';
+stateIRBreak = 'WAIT_FOR_IR_BREAK';
+stateIRClear = 'WAIT_FOR_IR_CLEAR';
+
+%% ---- Load + dropout statistics -----------------------------------------
+nS = numel(sessions);
+data  = cell(1, nS);
+stats = struct('session', sessions, 'nFrames', [], 'leading', [], ...
+    'midFrames', [], 'pctMid', [], 'nEpisodes', [], ...
+    'epStart', [], 'epLen', []);
+
+for s = 1:nS
+    f = fullfile(dataRoot, sessions{s}, trackFile);
+    T = readtable(f, 'TextType', 'string');
+    if ~islogical(T.Tracked)
+        T.Tracked = strcmpi(string(T.Tracked), "true");
+    end
+    data{s} = T;
+
+    tracked = T.Tracked;
+    first   = find(tracked, 1, 'first');
+    if isempty(first), first = numel(tracked) + 1; end
+
+    mid = ~tracked;  mid(1:first-1) = false;      % exclude leading untracked
+
+    % Episodes = runs of consecutive mid-recording untracked frames
+    d       = diff([0; mid; 0]);
+    epStart = find(d == 1);
+    epLen   = find(d == -1) - epStart;
+
+    stats(s).nFrames   = height(T);
+    stats(s).leading   = first - 1;
+    stats(s).midFrames = sum(mid);
+    stats(s).pctMid    = 100 * sum(mid) / height(T);
+    stats(s).nEpisodes = numel(epLen);
+    stats(s).epStart   = epStart;
+    stats(s).epLen     = epLen;
+
+    fprintf('%s: %d frames, leading=%d, mid dropouts=%d (%.2f%%), episodes=%d, single=%d, >%d=%d, longest=%d\n', ...
+        sessions{s}, height(T), first-1, sum(mid), stats(s).pctMid, numel(epLen), ...
+        sum(epLen == 1), longDropFrames, sum(epLen > longDropFrames), max([epLen; 0]));
+end
+
+%% ---- Plot dropout statistics -------------------------------------------
+figure('Name', 'Dropout statistics', 'Color', 'w');
+tiledlayout(3, nS, 'TileSpacing', 'compact');
+
+for s = 1:nS
+    T = data{s};  st = stats(s);
+
+    % 1) Episode length histogram
+    nexttile(s);
+    histogram(st.epLen, 'BinMethod', 'integers');
+    set(gca, 'YScale', 'log');
+    xlabel('Dropout length (frames)'); ylabel('Episodes');
+    title(sprintf('%s: %d episodes', sessions{s}, st.nEpisodes), 'Interpreter', 'none');
+
+    % 2) Dropout timeline (episode start time vs length)
+    nexttile(nS + s);
+    t0 = T.Timestamp(st.epStart);
+    stem(t0 / 60, st.epLen, 'Marker', 'none');
+    yline(longDropFrames, 'r--');
+    xlabel('Time (min)'); ylabel('Length (frames)');
+    title('Dropout timeline');
+
+    % 3) Dropout fraction per minute
+    nexttile(2*nS + s);
+    mins = floor(T.Timestamp / 60) + 1;
+    lost = ~T.Tracked;  lost(1:st.leading) = false;
+    pct  = 100 * accumarray(mins, lost, [], @mean);
+    bar(0:numel(pct)-1, pct, 1);
+    xlabel('Time (min)'); ylabel('% frames lost');
+    title(sprintf('Mid-recording dropouts: %.2f%%', st.pctMid));
+end
+
+%% ---- Parse trials -------------------------------------------------------
+% trials{s} is a struct array, one element per completed trial:
+%   .trial, .startFrame, .endFrame, .startTime, .endTime, .duration
+%   .frame, .time, .x, .y, .tracked   (all frames in the trial)
+%   .xyTracked                        (N x 2, tracked frames only)
+trials = cell(1, nS);
+
+for s = 1:nS
+    T = data{s};
+    state = string(T.RewardState);
+
+    % Trial start: transition into WAIT_FOR_GREEN (frame 1 counts)
+    isGreen   = state == stateGreen;
+    startIdx  = find(isGreen & [true; ~isGreen(1:end-1)]);
+
+    % Trial end: first frame of WAIT_FOR_IR_CLEAR (the first IR break)
+    isClear   = state == stateIRClear;
+    clearIdx  = find(isClear & [false; ~isClear(1:end-1)]);
+
+    tr = struct('trial', {}, 'startFrame', {}, 'endFrame', {}, 'startTime', {}, ...
+        'endTime', {}, 'duration', {}, 'frame', {}, 'time', {}, 'x', {}, 'y', {}, ...
+        'tracked', {}, 'xyTracked', {});
+
+    for k = 1:numel(startIdx)
+        i0 = startIdx(k);
+        i1 = clearIdx(find(clearIdx > i0, 1, 'first'));
+        if isempty(i1), continue; end                    % unfinished last trial
+        % ignore if another WAIT_FOR_GREEN start occurs before this end
+        if k < numel(startIdx) && startIdx(k+1) < i1, continue; end
+
+        r = i0:i1;
+        n = numel(tr) + 1;
+        tr(n).trial      = n;
+        tr(n).startFrame = T.Frame(i0);
+        tr(n).endFrame   = T.Frame(i1);
+        tr(n).startTime  = T.Timestamp(i0);
+        tr(n).endTime    = T.Timestamp(i1);
+        tr(n).duration   = T.Timestamp(i1) - T.Timestamp(i0);
+        tr(n).frame      = T.Frame(r);
+        tr(n).time       = T.Timestamp(r) - T.Timestamp(i0);
+        tr(n).x          = T.X(r);
+        tr(n).y          = T.Y(r);
+        tr(n).tracked    = T.Tracked(r);
+        tr(n).xyTracked  = [T.X(r(T.Tracked(r))), T.Y(r(T.Tracked(r)))];
+    end
+    trials{s} = tr;
+    fprintf('%s: %d trials parsed (median duration %.1f s)\n', ...
+        sessions{s}, numel(tr), median([tr.duration]));
+end
+
+%% ---- Plot trajectories --------------------------------------------------
+% One figure per session: all trials overlaid, colored by trial number.
+for s = 1:nS
+    tr = trials{s};
+    if isempty(tr), continue; end
+
+    figure('Name', ['Trajectories ' sessions{s}], 'Color', 'w');
+    cmap = interp1([1 2], trajCmapEnds, linspace(1, 2, numel(tr)));
+    hold on;
+    for k = 1:numel(tr)
+        xy = tr(k).xyTracked;
+        if isempty(xy), continue; end
+        plot(xy(:,1), xy(:,2), '-', 'Color', [cmap(k,:) 0.6]);
+        plot(xy(1,1),   xy(1,2),   'o', 'MarkerEdgeColor', startColor, ...
+            'MarkerFaceColor', startColor, 'MarkerSize', 4);                    % start
+        plot(xy(end,1), xy(end,2), 'x', 'Color', endColor, ...
+            'LineWidth', 1.5, 'MarkerSize', 7);                                 % end (IR break)
+    end
+    for r = 1:size(roiRects, 1)
+        rectangle('Position', roiRects(r,:), 'EdgeColor', roiColors(r,:), ...
+            'LineWidth', roiLineWidth);
+        text(roiRects(r,1) + 5, roiRects(r,2) + 5, roiNames{r}, ...
+            'Color', roiColors(r,:), 'FontWeight', 'bold', ...
+            'VerticalAlignment', 'top');
+    end
+    axis equal; box on;
+    if invertY, set(gca, 'YDir', 'reverse'); end
+    colormap(cmap); cb = colorbar; clim([1 max(2, numel(tr))]); cb.Label.String = 'Trial';
+    xlabel('X (px)'); ylabel('Y (px)');
+    title(sprintf('%s: %d trials (o = start, x = IR break)', sessions{s}, numel(tr)), ...
+        'Interpreter', 'none');
+
+    % Small multiples: each trial in its own panel (first 36)
+    figure('Name', ['Trials ' sessions{s}], 'Color', 'w');
+    nShow = min(numel(tr), 36);
+    nc = ceil(sqrt(nShow));  nr = ceil(nShow / nc);
+    tiledlayout(nr, nc, 'TileSpacing', 'tight');
+    allXY = vertcat(tr.xyTracked);
+    roiCorners = [roiRects(:,1:2); roiRects(:,1:2) + roiRects(:,3:4)];
+    limXY = [allXY; roiCorners];      % keep the ROI boxes inside the axes
+    for k = 1:nShow
+        nexttile; hold on;
+        xy = tr(k).xyTracked;
+        if ~isempty(xy)
+            plot(xy(:,1), xy(:,2), 'k-');
+            plot(xy(1,1),   xy(1,2),   'o', 'MarkerEdgeColor', startColor, ...
+                'MarkerFaceColor', startColor, 'MarkerSize', 3);
+            plot(xy(end,1), xy(end,2), 'x', 'Color', endColor, 'LineWidth', 1.5);
+        end
+        for r = 1:size(roiRects, 1)
+            rectangle('Position', roiRects(r,:), 'EdgeColor', roiColors(r,:), ...
+                'LineWidth', roiLineWidth);
+        end
+        axis equal; xlim([min(limXY(:,1)) max(limXY(:,1))]);
+        ylim([min(limXY(:,2)) max(limXY(:,2))]);
+        if invertY, set(gca, 'YDir', 'reverse'); end
+        set(gca, 'XTick', [], 'YTick', []);
+        title(sprintf('#%d (%.1fs)', k, tr(k).duration), 'FontSize', 8);
+    end
+end
+
+%%
