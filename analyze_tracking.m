@@ -16,10 +16,16 @@ trackFile  = 'tracking.csv';                         % file name inside each ses
 longDropFrames = 30;                                 % "long" dropout threshold (frames)
 invertY    = true;                                   % camera coordinates: y grows downward
 
-% ROIs drawn as green boxes on the trajectory plots: [X Y Width Height] in px
+% ROIs drawn as boxes on the trajectory plots: [X Y Width Height] in px
 roiNames = {'ROI1', 'ROI2'};
 roiRects = [832  549  282  367;     % ROI1
             612 1253  208  179];    % ROI2
+
+% Pixel -> cm calibration from the green ROI (ROI1) real size [width height]
+greenRoiCm = [14 18];
+cmPerPx    = mean(greenRoiCm ./ roiRects(1, 3:4));   % one isotropic scale (~0.049 cm/px)
+roiRectsCm = roiRects * cmPerPx;                     % ROI boxes in cm
+arenaCm    = [75 75];                                % axis extent of all trajectory plots [X Y] (cm)
 roiColors = [0 0.8 0;               % ROI1 green
              1 0   0];              % ROI2 red
 roiLineWidth = 3;
@@ -107,7 +113,8 @@ end
 % trials{s} is a struct array, one element per completed trial:
 %   .trial, .startFrame, .endFrame, .startTime, .endTime, .duration
 %   .frame, .time, .x, .y, .tracked   (all frames in the trial)
-%   .xyTracked                        (N x 2, tracked frames only)
+%   .xyTracked                        (N x 2 px, tracked frames only)
+%   .xyCm                             (same, in cm)
 trials = cell(1, nS);
 
 for s = 1:nS
@@ -127,7 +134,7 @@ for s = 1:nS
 
     tr = struct('trial', {}, 'startFrame', {}, 'endFrame', {}, 'startTime', {}, ...
         'endTime', {}, 'duration', {}, 'frame', {}, 'time', {}, 'x', {}, 'y', {}, ...
-        'tracked', {}, 'xyTracked', {}, 'insideGreen', {}, ...
+        'tracked', {}, 'xyTracked', {}, 'xyCm', {}, 'insideGreen', {}, ...
         'tStartToGreen', {}, 'tGreenToIR', {});
 
     for k = 1:numel(startIdx)
@@ -151,6 +158,7 @@ for s = 1:nS
         tr(n).y          = T.Y(r);
         tr(n).tracked    = T.Tracked(r);
         tr(n).xyTracked  = [T.X(r(T.Tracked(r))), T.Y(r(T.Tracked(r)))];
+        tr(n).xyCm       = tr(n).xyTracked * cmPerPx;
         tr(n).insideGreen = inGreen(r);
 
         % Epochs: trial start -> first green entry -> first IR break (NaN if
@@ -203,7 +211,7 @@ for s = 1:nS
     cmap = interp1([1 2], trajCmapEnds, linspace(1, 2, numel(tr)));
     hold on;
     for k = 1:numel(tr)
-        xy = tr(k).xyTracked;
+        xy = tr(k).xyCm;
         if isempty(xy), continue; end
         plot(xy(:,1), xy(:,2), '-', 'Color', [cmap(k,:) 0.6]);
         plot(xy(1,1),   xy(1,2),   'o', 'MarkerEdgeColor', startColor, ...
@@ -211,17 +219,18 @@ for s = 1:nS
         plot(xy(end,1), xy(end,2), 'x', 'Color', endColor, ...
             'LineWidth', 1.5, 'MarkerSize', 7);                                 % end (IR break)
     end
-    for r = 1:size(roiRects, 1)
-        rectangle('Position', roiRects(r,:), 'EdgeColor', roiColors(r,:), ...
+    for r = 1:size(roiRectsCm, 1)
+        rectangle('Position', roiRectsCm(r,:), 'EdgeColor', roiColors(r,:), ...
             'LineWidth', roiLineWidth);
-        text(roiRects(r,1) + 5, roiRects(r,2) + 5, roiNames{r}, ...
+        text(roiRectsCm(r,1) + 0.25, roiRectsCm(r,2) + 0.25, roiNames{r}, ...
             'Color', roiColors(r,:), 'FontWeight', 'bold', ...
             'VerticalAlignment', 'top');
     end
     axis equal; box on;
+    xlim([0 arenaCm(1)]); ylim([0 arenaCm(2)]);
     if invertY, set(gca, 'YDir', 'reverse'); end
     colormap(cmap); cb = colorbar; clim([1 max(2, numel(tr))]); cb.Label.String = 'Trial';
-    xlabel('X (px)'); ylabel('Y (px)');
+    xlabel('X (cm)'); ylabel('Y (cm)');
     title(sprintf('%s: %d trials (o = start, x = IR break)', sessions{s}, numel(tr)), ...
         'Interpreter', 'none');
 
@@ -229,27 +238,25 @@ for s = 1:nS
     figure('Name', ['Trials ' sessions{s}], 'Color', 'w');
     nShow = min(numel(tr), 36);
     nc = ceil(sqrt(nShow));  nr = ceil(nShow / nc);
-    tiledlayout(nr, nc, 'TileSpacing', 'tight');
-    allXY = vertcat(tr.xyTracked);
-    roiCorners = [roiRects(:,1:2); roiRects(:,1:2) + roiRects(:,3:4)];
-    limXY = [allXY; roiCorners];      % keep the ROI boxes inside the axes
+    tl = tiledlayout(nr, nc, 'TileSpacing', 'tight');
+    xlabel(tl, 'X (cm)'); ylabel(tl, 'Y (cm)');
     for k = 1:nShow
         nexttile; hold on;
-        xy = tr(k).xyTracked;
+        xy = tr(k).xyCm;
         if ~isempty(xy)
             plot(xy(:,1), xy(:,2), 'k-');
             plot(xy(1,1),   xy(1,2),   'o', 'MarkerEdgeColor', startColor, ...
                 'MarkerFaceColor', startColor, 'MarkerSize', 3);
             plot(xy(end,1), xy(end,2), 'x', 'Color', endColor, 'LineWidth', 1.5);
         end
-        for r = 1:size(roiRects, 1)
-            rectangle('Position', roiRects(r,:), 'EdgeColor', roiColors(r,:), ...
+        for r = 1:size(roiRectsCm, 1)
+            rectangle('Position', roiRectsCm(r,:), 'EdgeColor', roiColors(r,:), ...
                 'LineWidth', roiLineWidth);
         end
-        axis equal; xlim([min(limXY(:,1)) max(limXY(:,1))]);
-        ylim([min(limXY(:,2)) max(limXY(:,2))]);
+        axis equal; box on;
+        xlim([0 arenaCm(1)]); ylim([0 arenaCm(2)]);
         if invertY, set(gca, 'YDir', 'reverse'); end
-        set(gca, 'XTick', [], 'YTick', []);
+        set(gca, 'FontSize', 6);          % tick labels now in cm
         title(sprintf('#%d (%.1fs)', k, tr(k).duration), 'FontSize', 8);
     end
 end
