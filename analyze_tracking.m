@@ -122,9 +122,13 @@ for s = 1:nS
     isClear   = state == stateIRClear;
     clearIdx  = find(isClear & [false; ~isClear(1:end-1)]);
 
+    inGreen = T.InsideROI1;                          % ROI1 = green ROI
+    if ~islogical(inGreen), inGreen = strcmpi(string(inGreen), "true"); end
+
     tr = struct('trial', {}, 'startFrame', {}, 'endFrame', {}, 'startTime', {}, ...
         'endTime', {}, 'duration', {}, 'frame', {}, 'time', {}, 'x', {}, 'y', {}, ...
-        'tracked', {}, 'xyTracked', {});
+        'tracked', {}, 'xyTracked', {}, 'insideGreen', {}, ...
+        'tStartToGreen', {}, 'tGreenToIR', {});
 
     for k = 1:numel(startIdx)
         i0 = startIdx(k);
@@ -147,10 +151,46 @@ for s = 1:nS
         tr(n).y          = T.Y(r);
         tr(n).tracked    = T.Tracked(r);
         tr(n).xyTracked  = [T.X(r(T.Tracked(r))), T.Y(r(T.Tracked(r)))];
+        tr(n).insideGreen = inGreen(r);
+
+        % Epochs: trial start -> first green entry -> first IR break (NaN if
+        % the green ROI was never entered during the trial)
+        g = find(inGreen(r), 1, 'first');
+        if isempty(g)
+            tr(n).tStartToGreen = NaN;
+            tr(n).tGreenToIR    = NaN;
+        else
+            tr(n).tStartToGreen = tr(n).time(g);
+            tr(n).tGreenToIR    = tr(n).duration - tr(n).time(g);
+        end
     end
     trials{s} = tr;
     fprintf('%s: %d trials parsed (median duration %.1f s)\n', ...
         sessions{s}, numel(tr), median([tr.duration]));
+end
+
+%% ---- Plot trial timing histograms ---------------------------------------
+% Per session: total trial duration, trial start -> first green ROI entry,
+% and first green ROI entry -> first IR beam break.
+binWidth = 1;                                         % histogram bin width (s)
+
+figure('Name', 'Trial timing', 'Color', 'w');
+tiledlayout(3, nS, 'TileSpacing', 'compact');
+panels = {'duration',      'Total trial duration (s)';
+          'tStartToGreen', 'Trial start to first green ROI entry (s)';
+          'tGreenToIR',    'First green ROI entry to first IR break (s)'};
+
+for p = 1:size(panels, 1)
+    for s = 1:nS
+        nexttile((p-1)*nS + s);
+        v = [trials{s}.(panels{p,1})];
+        v = v(~isnan(v));
+        if isempty(v), title('no data'); continue; end
+        histogram(v, 'BinWidth', binWidth, 'FaceColor', [0.3 0.3 0.3]);
+        xline(median(v), 'r--', sprintf('median %.1f s', median(v)));
+        xlabel(panels{p,2}); ylabel('Trials');
+        title(sprintf('%s (n=%d)', sessions{s}, numel(v)), 'Interpreter', 'none');
+    end
 end
 
 %% ---- Plot trajectories --------------------------------------------------
