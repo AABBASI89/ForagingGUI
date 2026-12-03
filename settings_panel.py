@@ -73,6 +73,16 @@ SETTINGS = [
         "Minimum time between rewards."
     ),
     (
+        "TOTAL_TRIALS", "Total trials", "int", 1, 100000, 10, 0,
+        "The experiment stops after this many rewards earned, at the IR "
+        "beam break that ends the last trial, or at Max duration."
+    ),
+    (
+        "MAX_SESSION_HOURS", "Max duration (h)", "float", 0.01, 24, 0.25, 2,
+        "The experiment stops after this long, or after Total trials. "
+        "Locked while an experiment runs."
+    ),
+    (
         "VALVE_OPEN_MS", "Valve open (ms)", "int", 10, 5000, 10, 0,
         "How long the Bpod valve opens per reward (timed by the Bpod)."
     ),
