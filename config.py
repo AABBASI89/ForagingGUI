@@ -156,7 +156,7 @@ VIDEO_ENCODER = "auto"
 
 # 0-51, lower = better quality and larger file. 18 is visually lossless;
 # +6 roughly halves the file size.
-VIDEO_QUALITY = 18
+VIDEO_QUALITY = 24
 
 # "" = ffmpeg on PATH, else the copy installed with imageio-ffmpeg
 FFMPEG_PATH = ""
