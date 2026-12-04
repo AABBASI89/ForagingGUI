@@ -40,6 +40,7 @@ from tracking import TrackingThread
 from bpod_valve import BpodValve
 from roi_video_widget import VideoWidget
 from recorder import RecorderThread
+from ffmpeg_writer import FFmpegWriter
 from settings_panel import SettingsPanel
 from ir_test_dialog import IRTestDialog
 from config_writer import update_config_file
@@ -1236,31 +1237,36 @@ class MainWindow(QMainWindow):
         #
         video_fps = self.camera.fps or self.CAMERA_FPS
 
-        self.video_writer = cv2.VideoWriter(
+        self.video_writer = FFmpegWriter(
             os.path.join(
                 self.session_folder,
                 config.VIDEO_FILENAME
             ),
-            cv2.VideoWriter_fourcc(
-                *config.VIDEO_FOURCC
-            ),
             video_fps,
-            (w, h),
+            w,
+            h,
             frame.ndim == 3
         )
 
         if not self.video_writer.isOpened():
+
+            error = self.video_writer.error
 
             self.video_writer = None
 
             QMessageBox.critical(
                 self,
                 "Video",
-                "Could not open the video file for writing "
-                f"(codec {config.VIDEO_FOURCC})."
+                "Could not open the video file for writing.\n"
+                f"{error or ''}"
             )
 
             return
+
+        print(
+            "Video encoder:",
+            self.video_writer.encoder
+        )
 
         #
         # Session files
@@ -1396,6 +1402,12 @@ class MainWindow(QMainWindow):
             f"max_hours={self.MAX_SESSION_HOURS}"
         )
 
+        self.log_event(
+            "VideoEncoder",
+            f"{self.video_writer.encoder}, "
+            f"quality={config.VIDEO_QUALITY}"
+        )
+
         self.trials_done = 0
 
         self.last_trial = False
@@ -1486,6 +1498,19 @@ class MainWindow(QMainWindow):
             self.recorder.stop()
 
             self.recorder = None
+
+        if self.video_writer is not None and self.video_writer.error:
+
+            self.log_event(
+                "VideoError",
+                self.video_writer.error
+            )
+
+            QMessageBox.warning(
+                self,
+                "Video",
+                self.video_writer.error
+            )
 
         self.video_writer = None
 

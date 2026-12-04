@@ -43,6 +43,7 @@ for module, label in (
     ("cv2", "opencv-python"),
     ("PyQt5.QtCore", "PyQt5"),
     ("serial", "pyserial"),
+    ("imageio_ffmpeg", "imageio-ffmpeg"),
 ):
 
     try:
@@ -98,6 +99,51 @@ except Exception as e:
     check("PySpin", False, f"{type(e).__name__}: {e}")
 
 # ---------------------------------------------------
+# Video recording (ffmpeg + a working H.264 encoder)
+# ---------------------------------------------------
+
+print("\nVideo recording")
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+try:
+
+    import config
+    import ffmpeg_writer
+
+    ffmpeg = ffmpeg_writer.find_ffmpeg()
+
+    check("ffmpeg", ffmpeg is not None, ffmpeg or "not found")
+
+    if ffmpeg is not None:
+
+        # Size of the Grasshopper image; GPU encoders have size limits
+        size = (1440, 1440)
+
+        working = [
+            encoder
+            for encoder in ffmpeg_writer.AUTO_ENCODERS
+            if ffmpeg_writer.encoder_works(ffmpeg, encoder, *size)
+        ]
+
+        print(
+            "  [info] encoders that work on this PC: "
+            + (", ".join(working) if working else "none")
+        )
+
+        chosen = ffmpeg_writer.choose_encoder(ffmpeg, *size)
+
+        check(
+            f"VIDEO_ENCODER = \"{config.VIDEO_ENCODER}\"",
+            chosen is not None,
+            f"records with {chosen}" if chosen else "does not work on this PC"
+        )
+
+except Exception as e:
+
+    check("ffmpeg", False, f"{type(e).__name__}: {e}")
+
+# ---------------------------------------------------
 # Bpod (informational: not required for the install)
 # ---------------------------------------------------
 
@@ -128,14 +174,13 @@ except Exception as e:
 
 print("\nProject modules")
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
 for module in (
     "config",
     "config_writer",
     "bpod_valve",
     "camera",
     "recorder",
+    "ffmpeg_writer",
     "roi_video_widget",
     "settings_panel",
     "tracking",

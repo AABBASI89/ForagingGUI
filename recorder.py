@@ -58,9 +58,16 @@ class RecorderThread(QThread):
 
                 continue
 
-            self.writer.write(frame)
+            #
+            # False = the writer failed (cv2.VideoWriter returns None)
+            #
+            if self.writer.write(frame) is False:
 
-            self.written += 1
+                self.dropped += 1
+
+            else:
+
+                self.written += 1
 
     def stop(self):
 
