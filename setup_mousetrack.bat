@@ -9,7 +9,12 @@ rem             env_name  conda environment to create/update (default: mousetrac
 rem             /nopause  do not wait for a key press at the end
 rem
 rem  Safe to run again: an existing environment is updated, not recreated,
-rem  and steps that are already done are skipped.
+rem  and steps that are already done are skipped. Run it again after
+rem  pulling new code, so packages added to requirements.txt get installed.
+rem
+rem  ffmpeg (video recording) is not installed separately: it comes with
+rem  the imageio-ffmpeg package in requirements.txt. For GPU encoding on an
+rem  NVIDIA card, keep the NVIDIA graphics driver up to date.
 rem
 rem  Needs: Anaconda / Miniconda, internet access for PyPI, and the FLIR
 rem  Spinnaker Python wheel (spinnaker_python-*-cp312-*-win_amd64.whl).
@@ -73,7 +78,7 @@ rem  3. packages from PyPI
 rem ---------------------------------------------------------------------
 
 echo.
-echo [2/4] Packages from requirements.txt
+echo [2/4] Packages from requirements.txt (includes ffmpeg for video)
 
 if not exist "%~dp0requirements.txt" (
     echo ERROR: requirements.txt not found next to this script.

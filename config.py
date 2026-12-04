@@ -2,7 +2,7 @@
 #
 # Central settings for the Mousetrack / ForagingGUI project.
 # Every value here is read by the code (main.py, tracking.py, camera.py,
-# bpod_valve.py, recorder.py, roi_video_widget.py).
+# bpod_valve.py, recorder.py, ffmpeg_writer.py, roi_video_widget.py).
 #
 # The reward valve is driven directly from Python through the Bpod's USB
 # serial port (bpod_valve.py). MATLAB and the Arduino are not used.
@@ -139,11 +139,27 @@ FLUSH_MAX_S = 600
 # RECORDING / SESSION OUTPUT
 # =====================================================
 
-VIDEO_FILENAME = "camera.avi"
+# H.264 video written by ffmpeg (ffmpeg_writer.py). While the session runs
+# it is recorded as camera.recording.mkv, which stays readable after a crash,
+# and converted to this file when the experiment stops.
+VIDEO_FILENAME = "camera.mp4"
 
-# MJPG encodes ~130 fps at 1440x1440 on this PC (XVID only ~105, which
-# dropped 8% of frames at 90 fps). Files are ~2x larger (about 100 MB/min).
-VIDEO_FOURCC = "MJPG"
+# "auto" uses the GPU if there is one (NVIDIA, then Intel, then AMD) and
+# otherwise the CPU. Or name one ffmpeg encoder:
+#   h264_nvenc / hevc_nvenc   NVIDIA
+#   h264_qsv   / hevc_qsv     Intel
+#   h264_amf   / hevc_amf     AMD
+#   libx264                   CPU
+# hevc (H.265) files are 30-50% smaller but need a recent OpenCV / ffmpeg
+# on the analysis PC.
+VIDEO_ENCODER = "auto"
+
+# 0-51, lower = better quality and larger file. 18 is visually lossless;
+# +6 roughly halves the file size.
+VIDEO_QUALITY = 18
+
+# "" = ffmpeg on PATH, else the copy installed with imageio-ffmpeg
+FFMPEG_PATH = ""
 
 # Max frames buffered for the writer before frames are dropped (and counted)
 RECORDER_MAX_QUEUE = 900
