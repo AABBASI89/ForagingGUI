@@ -44,6 +44,7 @@ from ffmpeg_writer import FFmpegWriter
 from settings_panel import SettingsPanel
 from ir_test_dialog import IRTestDialog
 from config_writer import update_config_file
+import offline_tracking
 
 # =====================================================
 # PREVIEW THREAD
@@ -310,6 +311,7 @@ class MainWindow(QMainWindow):
         self.btnFlush = QPushButton("Start Flush")
         self.btnFlush.setCheckable(True)
         self.btnTestIR = QPushButton("Test IR Sensors")
+        self.btnOffline = QPushButton("Track Offline")
         self.btnStart = QPushButton("Start Experiment")
         self.btnStop = QPushButton("Stop Experiment")
 
@@ -345,6 +347,7 @@ class MainWindow(QMainWindow):
         roiLayout.addWidget(self.btnCalibrate)
         roiLayout.addWidget(self.btnFlush)
         roiLayout.addWidget(self.btnTestIR)
+        roiLayout.addWidget(self.btnOffline)
         roiLayout.addStretch()
 
         experimentLayout = QHBoxLayout()
@@ -433,6 +436,7 @@ class MainWindow(QMainWindow):
         self.btnCalibrate.clicked.connect(self.calibrate_valve)
         self.btnFlush.clicked.connect(self.toggle_flush)
         self.btnTestIR.clicked.connect(self.test_ir_sensors)
+        self.btnOffline.clicked.connect(self.track_offline)
 
         self.valve_event.connect(self.on_valve_event)
         self.btnStart.clicked.connect(self.start_tracking)
@@ -2019,6 +2023,101 @@ class MainWindow(QMainWindow):
             self.pathEdit.setText(
                 folder
             )
+
+    # =====================================================
+    # OFFLINE TRACKING
+    # =====================================================
+
+    def track_offline(self):
+
+        if self.tracking_active():
+
+            QMessageBox.warning(
+                self,
+                "Track Offline",
+                "Stop the experiment first."
+            )
+
+            return
+
+        if getattr(self, "offline_thread", None) is not None:
+            return
+
+        folder = QFileDialog.getExistingDirectory(
+            self,
+            "Select session folder (background, video, tracking.csv)",
+            self.pathEdit.text().strip()
+        )
+
+        if not folder:
+            return
+
+        try:
+
+            offline_tracking.check_folder(folder)
+
+        except ValueError as e:
+
+            QMessageBox.warning(self, "Track Offline", str(e))
+
+            return
+
+        settings = {
+            "THRESHOLD": self.THRESHOLD,
+            "MIN_CONTOUR_AREA": self.MIN_CONTOUR_AREA,
+            "MAX_CONTOUR_AREA": self.MAX_CONTOUR_AREA,
+            "DETECTION_SCALE": self.DETECTION_SCALE,
+            "BRIGHTNESS_COMP": self.BRIGHTNESS_COMP,
+            "MORPH_KERNEL_SIZE": self.MORPH_KERNEL_SIZE,
+            "TRACK_POLARITY": self.TRACK_POLARITY
+        }
+
+        self.offline_thread = offline_tracking.OfflineTrackingThread(
+            folder,
+            settings,
+            self.roi1,
+            self.roi2
+        )
+
+        self.offline_thread.progress.connect(self.offline_progress)
+        self.offline_thread.frame_ready.connect(self.show_frame)
+        self.offline_thread.finished_ok.connect(
+            lambda msg: self.offline_done("Track Offline", msg, False)
+        )
+        self.offline_thread.failed.connect(
+            lambda msg: self.offline_done("Track Offline", msg, True)
+        )
+
+        self.btnOffline.setEnabled(False)
+
+        self.statusLabel.setText("Offline tracking...")
+
+        self.offline_thread.start()
+
+    def offline_progress(self, done, total):
+
+        self.statusLabel.setText(
+            f"Offline tracking: {done}/{total} frames"
+        )
+
+    def offline_done(self, title, message, failed):
+
+        self.offline_thread.wait()
+
+        self.offline_thread = None
+
+        self.btnOffline.setEnabled(True)
+
+        self.statusLabel.setText(
+            "Offline tracking failed" if failed
+            else "Offline tracking finished"
+        )
+
+        (QMessageBox.critical if failed else QMessageBox.information)(
+            self,
+            title,
+            message
+        )
 
     # =====================================================
     # SAVE ROIS
