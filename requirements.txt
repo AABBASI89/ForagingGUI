@@ -10,3 +10,5 @@ PyQt5==5.15.11
 pyserial==3.5
 # Brings its own ffmpeg.exe (H.264 video recording, see ffmpeg_writer.py)
 imageio-ffmpeg==0.8.2
+# Only needed to build the standalone Mousetrack.exe (packaging\build_exe.bat)
+pyinstaller==6.22.3

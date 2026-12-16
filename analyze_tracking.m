@@ -43,8 +43,8 @@ set(0, 'DefaultFigurePosition', [50 50 1400 850]);
 
 % ---- Settings -----------------------------------------------------------
 dataRoot   = 'Z:\ResearchHome\Groups\schwagrp\home\common\LC_Learning\Behavior_histology_data\Hidden_Target_Foraging';
-mice       = {};                                     % mouse folders to analyze; {} = all folders in dataRoot
-maxSessions = 8;                                     % use at most this many sessions (days) per mouse (earliest first)
+mice       = {};                           % mouse folders to analyze; {} = all folders in dataRoot
+maxSessions = 9;                                     % use at most this many sessions (days) per mouse (earliest first)
 trackFile  = 'tracking.csv';                         % file name inside each session
 eventsFile = 'session_events.csv';                   % event log inside each session (rewards, green entries)
 plotDropout = false;                                 % true = also plot dropout statistics for each day
@@ -53,7 +53,7 @@ plotTimingSpeedOverlay = false;                      % true = timing + running-s
 
 % Example single-trial plots: one row per figure = {mouse, day, trial numbers}
 % e.g. exampleTrials = {'12085_WT', 3, [1 5 8]; '12087_WT', 8, 1:6};
-exampleTrials = cell(0, 3);                          % empty = none
+exampleTrials = {'12087_WT', 1, 1:24; '12087_WT', 9, 1:24}; %cell(0, 3);                          % empty = none
 
 % Saving figures (one folder per mouse under saveDir)
 saveFigs    = false;                                 % true = save all figures after each mouse
@@ -100,7 +100,7 @@ dayPalette = [0     0.45  0.70;         % overlaid sessions: one distinct color 
               0.30  0.30  0.30];
 
 % Running speed (cm/s) and timing histograms
-speedMax       = 40;                 % upper edge of speed histograms (cm/s)
+speedMax       = 50;                 % upper edge of speed histograms (cm/s)
 speedBinWidth  = 1;                  % speed histogram bin width (cm/s)
 timeBinWidth   = 1;                  % trial-timing histogram bin width (s)
 epochColors    = [0.2 0.4 0.8;       % start -> green ROI
