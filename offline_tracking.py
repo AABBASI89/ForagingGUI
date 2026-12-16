@@ -87,7 +87,8 @@ class OfflineTrackingThread(QThread):
     ):
         """
         settings: dict with THRESHOLD, MIN_CONTOUR_AREA, MAX_CONTOUR_AREA,
-        DETECTION_SCALE, BRIGHTNESS_COMP, MORPH_KERNEL_SIZE, TRACK_POLARITY.
+        DETECTION_SCALE, BRIGHTNESS_COMP, MORPH_KERNEL_SIZE, BODY_OPEN_SIZE,
+        TRACK_POLARITY.
         """
 
         super().__init__()
@@ -130,6 +131,7 @@ class OfflineTrackingThread(QThread):
             max_contour_area=s["MAX_CONTOUR_AREA"],
             polarity=s["TRACK_POLARITY"],
             kernel_size=s["MORPH_KERNEL_SIZE"],
+            body_open_size=s["BODY_OPEN_SIZE"],
             detection_scale=s["DETECTION_SCALE"],
             brightness_comp=s["BRIGHTNESS_COMP"]
         )

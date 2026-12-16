@@ -43,6 +43,7 @@ class TrackingThread(QThread):
         lockout=config.REWARD_LOCKOUT_S,
         polarity=config.TRACK_POLARITY,
         kernel_size=config.MORPH_KERNEL_SIZE,
+        body_open_size=config.BODY_OPEN_SIZE,
         lost_grace=config.TRACK_LOST_GRACE_S,
         detection_scale=config.DETECTION_SCALE,
         brightness_comp=config.BRIGHTNESS_COMP,
@@ -90,9 +91,13 @@ class TrackingThread(QThread):
         self.detection_scale = 1.0
         self.kernel_size = 1
         self.kernel = np.ones((1, 1), np.uint8)
+        self.body_open_size = 0
+        self.body_kernel = None
 
         self.set_detection_scale(detection_scale)
         self.set_kernel_size(kernel_size)
+
+        self.set_body_open_size(body_open_size)
 
         self.bg_small = None
         self.bg_small_key = None
@@ -143,6 +148,33 @@ class TrackingThread(QThread):
             np.uint8
         )
 
+    def set_body_open_size(self, size):
+        """
+        Full-resolution width of the body opening; 0 disables it.
+        """
+
+        self.body_open_size = max(0, int(size))
+
+        self.rebuild_body_kernel()
+
+    def rebuild_body_kernel(self):
+
+        if self.body_open_size <= 0:
+
+            self.body_kernel = None
+
+            return
+
+        size = max(
+            3,
+            int(round(self.body_open_size * self.detection_scale))
+        ) | 1
+
+        self.body_kernel = cv2.getStructuringElement(
+            cv2.MORPH_ELLIPSE,
+            (size, size)
+        )
+
     def set_kernel_size(self, size):
 
         self.kernel_size = max(1, int(size)) | 1
@@ -157,6 +189,8 @@ class TrackingThread(QThread):
         )
 
         self.rebuild_kernel()
+
+        self.rebuild_body_kernel()
 
     @property
     def measured_fps(self):
@@ -560,6 +594,16 @@ class TrackingThread(QThread):
             cv2.MORPH_CLOSE,
             self.kernel
         )
+
+        body_kernel = self.body_kernel
+
+        if body_kernel is not None:
+
+            th = cv2.morphologyEx(
+                th,
+                cv2.MORPH_OPEN,
+                body_kernel
+            )
 
         return th, max_diff
 

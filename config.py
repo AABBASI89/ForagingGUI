@@ -65,8 +65,14 @@ MAX_CONTOUR_AREA = 100000
 
 MORPH_KERNEL_SIZE = 7
 
+# Extra opening (full-resolution px) that erases structures thinner than
+# this: wall edges, fixtures, the tail. Without it they can beat the mouse
+# in a corner or drag its centroid along a wall. Keep it above the width of
+# those structures but well under the mouse body. 0 = off.
+BODY_OPEN_SIZE = 30
+
 # Detection runs on an image scaled by this factor (0.1 - 1.0) for speed.
-# MIN_CONTOUR_AREA and MORPH_KERNEL_SIZE are still given in full-resolution
+# MIN_CONTOUR_AREA, MORPH_KERNEL_SIZE and BODY_OPEN_SIZE are still given in full-resolution
 # pixels; recorded video and reported coordinates stay full resolution.
 DETECTION_SCALE = 0.5
 

@@ -198,6 +198,7 @@ class MainWindow(QMainWindow):
         self.DETECTION_SCALE = config.DETECTION_SCALE
         self.BRIGHTNESS_COMP = config.BRIGHTNESS_COMP
         self.MORPH_KERNEL_SIZE = config.MORPH_KERNEL_SIZE
+        self.BODY_OPEN_SIZE = config.BODY_OPEN_SIZE
         self.TRACK_POLARITY = config.TRACK_POLARITY
         self.TRACK_LOST_GRACE_S = config.TRACK_LOST_GRACE_S
 
@@ -378,6 +379,7 @@ class MainWindow(QMainWindow):
             "DETECTION_SCALE": self.DETECTION_SCALE,
             "BRIGHTNESS_COMP": self.BRIGHTNESS_COMP,
             "MORPH_KERNEL_SIZE": self.MORPH_KERNEL_SIZE,
+            "BODY_OPEN_SIZE": self.BODY_OPEN_SIZE,
             "TRACK_POLARITY": self.TRACK_POLARITY,
             "TRACK_LOST_GRACE_S": self.TRACK_LOST_GRACE_S,
             "DWELL_TIME_S": self.DWELL_TIME,
@@ -536,6 +538,13 @@ class MainWindow(QMainWindow):
 
                 if self.tracker:
                     self.tracker.set_kernel_size(applied)
+
+            elif key == "BODY_OPEN_SIZE":
+
+                self.BODY_OPEN_SIZE = value
+
+                if self.tracker:
+                    self.tracker.set_body_open_size(value)
 
             elif key == "TRACK_POLARITY":
 
@@ -1356,6 +1365,7 @@ class MainWindow(QMainWindow):
             lockout=self.REWARD_LOCKOUT,
             polarity=self.TRACK_POLARITY,
             kernel_size=self.MORPH_KERNEL_SIZE,
+            body_open_size=self.BODY_OPEN_SIZE,
             lost_grace=self.TRACK_LOST_GRACE_S,
             detection_scale=self.DETECTION_SCALE,
             brightness_comp=self.BRIGHTNESS_COMP
@@ -2069,6 +2079,7 @@ class MainWindow(QMainWindow):
             "DETECTION_SCALE": self.DETECTION_SCALE,
             "BRIGHTNESS_COMP": self.BRIGHTNESS_COMP,
             "MORPH_KERNEL_SIZE": self.MORPH_KERNEL_SIZE,
+            "BODY_OPEN_SIZE": self.BODY_OPEN_SIZE,
             "TRACK_POLARITY": self.TRACK_POLARITY
         }
 

@@ -44,6 +44,12 @@ SETTINGS = [
         "Open/close kernel size (odd). Larger removes more noise."
     ),
     (
+        "BODY_OPEN_SIZE", "Body open (px)", "int", 0, 101, 2, 0,
+        "Erases structures thinner than this (wall edges, tail) so they "
+        "can't beat the mouse in a corner. Keep well under the mouse "
+        "body width. 0 = off."
+    ),
+    (
         "DETECTION_SCALE", "Detect scale", "float", 0.1, 1.0, 0.05, 2,
         "Detection runs on a scaled-down image. Lower = faster. "
         "Recording and coordinates stay full resolution."
