@@ -1,2 +1,115 @@
-# ForagingGUI
-This repository will control a BPOD and a Spinnaker Grasshopper Camera to run a Foraging Task
+# ForagingGUI (Mousetrack)
+
+A Python/PyQt5 program that runs a hidden-target foraging task for a mouse in an arena. It tracks the mouse in real time from an overhead camera and delivers water rewards through a [Bpod](https://sanworks.io/) state machine.
+
+- **Camera:** FLIR (Teledyne) **Grasshopper 3 USB** camera, controlled through the Spinnaker SDK (PySpin).
+- **Reward hardware:** **Bpod state machine**, driven directly over its USB serial port. The valve is opened by the Bpod itself, and an IR beam at the reward port is read through the Bpod. MATLAB and Arduino are not needed to run an experiment.
+- **Video:** H.264 recording through ffmpeg, using the GPU if there is one.
+- **Analysis:** a MATLAB script (`analyze_tracking.m`) for per-mouse learning analysis.
+
+## Download (no installation)
+
+A ready-to-run Windows build is available on the [Releases page](../../releases) as **`Mousetrack.exe`**. Download it, put it in a folder you can write to, and double-click it. It needs no Python, Anaconda or other packages.
+
+On first run it creates two things next to the exe:
+
+- `config.py`, the settings file ("Save as defaults" in the GUI writes to it)
+- `Data/`, the default save folder
+
+The PC still needs the **FLIR/Teledyne USB3 camera driver** (and the Bpod's USB-serial driver, which Windows usually installs by itself). Drivers cannot be bundled into an exe. The Spinnaker SDK itself is not needed.
+
+## How a trial works
+
+1. The mouse has to enter the **green ROI (ROI1)** and stay for the dwell time (default 0.5 s).
+2. The Bpod opens the valve and a reward is delivered.
+3. The mouse collects it at the reward port and breaks the **IR beam**. When the beam clears again, the next trial is armed.
+4. The red ROI (ROI2) does not gate trials. Entries are only logged for analysis.
+
+The experiment stops after `TOTAL_TRIALS` rewards or `MAX_SESSION_HOURS`, whichever comes first.
+
+## Using the program
+
+1. **Initialize** connects the camera and the Bpod. The program still opens without hardware.
+2. **Preview** shows the live camera image.
+3. **Capture Background** takes the empty-arena image used for tracking. Tracking is background subtraction, so the mouse must not be in the arena.
+4. **Draw ROI1 / Draw ROI2** and **Save ROI** (or **Load ROI** to reuse a saved set).
+5. Choose the **Save Directory**, usually the mouse's folder, then press **Start Experiment**. Each session gets a time-stamped subfolder. **Stop Experiment** ends it early.
+
+Other buttons:
+
+| Button | What it does |
+|---|---|
+| Test Reward | Opens the valve once (`VALVE_OPEN_MS`) |
+| Calibrate Valve | Opens the valve repeatedly so you can weigh the delivered water |
+| Start / Stop Flush | Holds the valve open (the Bpod closes it after `FLUSH_MAX_S` even if the program dies) |
+| Test IR Sensors | Live strip chart of the IR beam on the Bpod behavior port |
+| Track Offline | Re-tracks a finished session against its saved background (see below) |
+
+Tracking and reward settings (threshold, min/max area, detection scale, polarity, dwell, lockout and others) sit in the **Live Settings** panel and can be changed while the experiment is running. **Save as defaults** writes the current values to `config.py`.
+
+### Tracker settings worth knowing
+
+- **Body open (px)** (`BODY_OPEN_SIZE`) removes structures thinner than this, such as wall edges, fixtures and the tail. Without it, a thin strip of wall edge can beat the mouse when it sits in a corner, or drag its centroid along a wall. Keep it above the width of those structures but well under the mouse body. 0 turns it off.
+- **Morph kernel**, **Detect scale** (detection runs on a scaled-down image for speed) and **Brightness comp** (stops lamp or IR-panel drift from looking like an object) are also adjustable live.
+
+### Track Offline
+
+Re-runs detection on a recorded session with the current settings, using the background saved in that session. It writes `tracking_updated.csv` and `camera_updated.mp4` next to the originals. It uses the same detection code as live tracking, so the results match what live tracking would have produced with those settings.
+
+## What a session saves
+
+```
+<Save Directory>/<yyyymmdd_HHMMSS>/
+    camera.mp4            H.264 video (camera.recording.mkv while running, kept if the program crashes)
+    background.png        background used for tracking
+    tracking.csv          per-frame: Frame, Timestamp, Tracked, X, Y, RewardArmed, InsideROI1, InsideROI2, RewardState
+    session_events.csv    reward and trial events, including IR beam events
+    roi_history.csv       ROIs at the start of the session
+```
+
+`X` and `Y` are in full-resolution camera pixels, and `-1` means the mouse was not tracked in that frame.
+
+## Analysis (MATLAB)
+
+`analyze_tracking.m` expects this folder layout:
+
+```
+dataRoot/<mouse ID>/<session folder (one per day)>/tracking.csv
+```
+
+Each mouse is analyzed separately and sessions are ordered by folder name. The script cleans the tracks (interpolation, Savitzky-Golay smoothing), defines trials as red-ROI-to-red-ROI runs that count as successful if `session_events.csv` logs a reward during the run, and produces trajectories, learning-within-day and across-days figures, timing and running-speed distributions. Set `dataRoot`, `mice` and the other options at the top of the script.
+
+## Running from source
+
+Requirements: Windows, Anaconda or Miniconda, the Spinnaker SDK (for the PySpin wheel and driver) and a Grasshopper 3 USB camera for real experiments.
+
+```
+setup_mousetrack.bat      :: creates the "mousetrack" conda env from requirements.txt and installs the PySpin wheel
+conda activate mousetrack
+python main.py
+```
+
+Python 3.12 and the package versions in `requirements.txt` are what the project was developed and tested with. All settings are in `config.py`.
+
+## Building the exe
+
+```
+packaging\build_exe.bat
+```
+
+This builds `packaging\dist\Mousetrack.exe` with PyInstaller, from the `mousetrack` environment. The icon and PyInstaller spec are in `packaging/`. The built exe is git-ignored, so publish it as a GitHub Release.
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `main.py` | GUI and experiment control |
+| `camera.py` | Spinnaker / Grasshopper 3 camera |
+| `tracking.py` | Real-time tracking and reward state machine |
+| `offline_tracking.py` | Re-track a saved session |
+| `bpod_valve.py` | Bpod valve and IR beam over USB serial |
+| `recorder.py`, `ffmpeg_writer.py` | Video recording |
+| `settings_panel.py`, `roi_video_widget.py`, `ir_test_dialog.py` | GUI pieces |
+| `config.py`, `config_writer.py` | Settings and "Save as defaults" |
+| `analyze_tracking.m` | MATLAB learning analysis |
+| `packaging/` | Standalone exe build |
