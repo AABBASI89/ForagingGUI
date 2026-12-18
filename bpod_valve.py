@@ -45,19 +45,34 @@ def build_valve_state_machine(
     Returns the bytes for the 'C' (load state machine) command.
 
     valve_channel: 0-based index of the valve in the hardware's output
-    channel list (None = do not open any valve). Mirrors SendStateMachine.m for nStates = 1 with no
-    global timers, counters or conditions.
+    channel list (None = do not open any valve). It can also be a list of
+    channels, all switched on together (a TTL on a BNC output is the same
+    thing). Mirrors SendStateMachine.m for nStates = 1 with no global
+    timers, counters or conditions.
     """
+
+    if valve_channel is None:
+        channels = []
+    elif isinstance(valve_channel, int):
+        channels = [valve_channel]
+    else:
+        channels = list(valve_channel)
 
     n_states = 1
 
     # Output matrix for the one state: [nDifferences, channel, value];
     # 16-bit entries on state machine r2+ (machine type 4).
     # valve_channel=None -> no outputs (input-monitoring machine).
-    if valve_channel is None:
+    if not channels:
+
         output = [0]
+
     else:
-        output = [1, valve_channel, 1]
+
+        output = [len(channels)]
+
+        for channel in channels:
+            output += [channel, 1]
 
     if machine_type == 4:
         output_bytes = struct.pack(f"<{len(output)}H", *output)
@@ -185,6 +200,8 @@ class BpodValve:
         self.read_hardware()
 
         self.set_valve(valve)
+
+        self.set_ttl_channels()
 
         self.set_ir_port(ir_port)
 
@@ -370,6 +387,54 @@ class BpodValve:
 
         self.valve_channel = valves[valve - 1]
 
+    def set_ttl_channels(self):
+        """
+        Output channels of the sync (TDT) and opto BNC outputs. A missing
+        BNC does not stop the valve from working: the problem is kept in
+        ttl_problem and reported when a TTL is requested.
+        """
+
+        bnc = [
+            i for i, c in enumerate(self.outputs) if c == "B"
+        ]
+
+        self.n_bnc = len(bnc)
+
+        self.sync_channel = None
+        self.opto_channel = None
+
+        problems = []
+
+        for name, number in (
+            ("sync", config.SYNC_BNC),
+            ("opto", config.OPTO_BNC)
+        ):
+
+            if 1 <= number <= len(bnc):
+
+                setattr(self, f"{name}_channel", bnc[number - 1])
+
+            else:
+
+                problems.append(
+                    f"{name} BNC {number} does not exist (this Bpod "
+                    f"has {len(bnc)} BNC outputs)"
+                )
+
+        if (
+            self.sync_channel is not None
+            and
+            self.sync_channel == self.opto_channel
+        ):
+
+            self.opto_channel = None
+
+            problems.append(
+                "sync and opto use the same BNC output"
+            )
+
+        self.ttl_problem = "; ".join(problems)
+
     def enable_inputs(self):
         """
         Enable every input channel so port events are reported
@@ -428,7 +493,12 @@ class BpodValve:
         return (
             f"Bpod {names[self.machine_type]} on {self.port}, "
             f"firmware v{self.firmware}, {self.outputs.count('V')} valves, "
-            f"cycle {self.cycle_period_us} us"
+            f"cycle {self.cycle_period_us} us, "
+            + (
+                f"TTL: sync BNC{config.SYNC_BNC}, opto BNC{config.OPTO_BNC}"
+                if not self.ttl_problem
+                else f"TTL problem: {self.ttl_problem}"
+            )
         )
 
     # -------------------------------------------------
@@ -454,11 +524,13 @@ class BpodValve:
 
                 self.notify("IRCleared", f"detected={time.time():.6f}")
 
-    def run_machine(self, packet, duration_s, stop_check):
+    def run_machine(self, packet, duration_s, stop_check, on_start=None):
         """
         Blocking: load + run a state machine and read its events until
         the exit. stop_check() -> True aborts it (returns None). Returns
         the Bpod-measured duration (s). Caller holds io_lock.
+        on_start(), if given, is called right after the Bpod confirms the
+        machine is running (outputs are switched on at that moment).
         """
 
         self.ser.reset_input_buffer()
@@ -474,6 +546,10 @@ class BpodValve:
             )
 
         start_us = struct.unpack("<Q", self.read_exact(8))[0]
+
+        if on_start is not None:
+
+            on_start()
 
         deadline = time.time() + duration_s + 3
 
@@ -533,15 +609,28 @@ class BpodValve:
 
         return (end_us - start_us) / 1e6
 
-    def run_pulse(self, duration_s):
+    def run_pulse(
+        self,
+        duration_s,
+        channel=None,
+        on_start=None,
+        stop_check=None
+    ):
         """
         Blocking: load the one-state machine, run it, and read the
         events until the exit. Returns the Bpod-measured duration (s).
+        channel: output channel to switch on (default: the valve).
         """
+
+        if channel is None:
+            channel = self.valve_channel
+
+        if stop_check is None:
+            stop_check = self.abort_event.is_set
 
         packet = build_valve_state_machine(
             duration_s,
-            self.valve_channel,
+            channel,
             self.machine_type,
             self.firmware,
             self.cycle_frequency,
@@ -560,7 +649,8 @@ class BpodValve:
                 return self.run_machine(
                     packet,
                     duration_s,
-                    self.abort_event.is_set
+                    stop_check,
+                    on_start
                 )
 
         finally:
@@ -707,6 +797,64 @@ class BpodValve:
         )
 
         self.thread.start()
+
+        return True
+
+    # -------------------------------------------------
+    # TTL OUTPUTS (sync to the TDT, trigger for the opto device)
+    # -------------------------------------------------
+
+    def ttl_worker(self, name, channel, bnc, width_ms):
+
+        def started():
+
+            # Wall-clock time the Bpod switched the BNC on; main.py turns
+            # it into video time for the session log
+            self.notify(
+                "SyncTTL" if name == "sync" else "OptoTTL",
+                f"bnc={bnc}, width_ms={width_ms}, wall={time.time():.6f}"
+            )
+
+        try:
+
+            self.run_pulse(
+                width_ms / 1000.0,
+                channel,
+                started,
+                self.monitor_stop.is_set
+            )
+
+        except Exception as e:
+
+            print(f"{name} TTL failed: {e}")
+
+            self.notify("TTLError", f"{name}: {e}")
+
+    def ttl_pulse(self, name, width_ms):
+        """
+        Non-blocking TTL pulse on the BNC output of `name` ("sync" or
+        "opto"), timed by the Bpod. Waits for a running valve pulse
+        instead of cutting it. Returns False if that BNC is not available.
+        """
+
+        channel = getattr(self, f"{name}_channel")
+
+        if channel is None:
+
+            self.notify(
+                "TTLError",
+                f"{name} TTL not sent: {self.ttl_problem}"
+            )
+
+            return False
+
+        bnc = config.SYNC_BNC if name == "sync" else config.OPTO_BNC
+
+        threading.Thread(
+            target=self.ttl_worker,
+            args=(name, channel, bnc, width_ms),
+            daemon=True
+        ).start()
 
         return True
 

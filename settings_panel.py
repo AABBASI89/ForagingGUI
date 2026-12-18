@@ -93,6 +93,12 @@ SETTINGS = [
         "How long the Bpod valve opens per reward (timed by the Bpod)."
     ),
     (
+        "OPTO_TTL_MS", "Opto TTL (ms)", "int", 1, 60000, 10, 0,
+        "Width of the TTL pulse sent to the opto device on the Bpod BNC "
+        "output (OPTO_BNC in config.py). While it is high the Bpod cannot "
+        "open the valve."
+    ),
+    (
         "CALIBRATE_PULSES", "Calibrate pulses", "int", 1, 1000, 10, 0,
         "Number of valve openings done by Calibrate Valve."
     ),

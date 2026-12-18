@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 import datetime
 import os
+import re
 import csv
 import time
 
@@ -18,7 +19,9 @@ from PyQt5.QtWidgets import (
     QHBoxLayout,
     QMessageBox,
     QFileDialog,
-    QLineEdit
+    QLineEdit,
+    QCheckBox,
+    QButtonGroup
 )
 
 from PyQt5.QtGui import (
@@ -211,6 +214,7 @@ class MainWindow(QMainWindow):
         self.MAX_SESSION_HOURS = config.MAX_SESSION_HOURS
 
         self.VALVE_OPEN_MS = config.VALVE_OPEN_MS
+        self.OPTO_TTL_MS = config.OPTO_TTL_MS
         self.CALIBRATE_PULSES = config.CALIBRATE_PULSES
         self.NUM_BACKGROUND_FRAMES = config.NUM_BACKGROUND_FRAMES
 
@@ -365,9 +369,77 @@ class MainWindow(QMainWindow):
         roiLayout.addWidget(self.btnOffline)
         roiLayout.addStretch()
 
+        # Session type: exactly one is ticked (tracking is always recorded)
+        self.sessionGroup = QButtonGroup(self)
+        self.sessionGroup.setExclusive(True)
+
+        self.sessionChecks = {}
+
+        for key, label in session_files.SESSION_TYPES:
+
+            check = QCheckBox(label)
+
+            self.sessionGroup.addButton(check)
+
+            self.sessionChecks[key] = check
+
+        self.sessionChecks["tracking"].setToolTip(
+            "Video and tracking only. No TTLs are sent."
+        )
+
+        self.sessionChecks["photometry"].setToolTip(
+            "Also send a sync TTL to the TDT RZ10 when the experiment "
+            "starts (Bpod BNC %d)." % config.SYNC_BNC
+        )
+
+        self.sessionChecks["opto"].setToolTip(
+            "Also send opto TTL triggers (Bpod BNC %d) when the mouse is "
+            "in the ROI chosen below." % config.OPTO_BNC
+        )
+
+        self.sessionChecks["photometry_opto"].setToolTip(
+            "Sync TTL to the TDT at the start and opto TTL triggers."
+        )
+
+        self.sessionChecks[
+            session_files.valid_session_type(
+                getattr(config, "SESSION_TYPE", "tracking")
+            )
+        ].setChecked(True)
+
+        sessionLayout = QHBoxLayout()
+        sessionLayout.addWidget(QLabel("Session type:"))
+
+        for check in self.sessionChecks.values():
+            sessionLayout.addWidget(check)
+
+        sessionLayout.addStretch()
+
+        # Opto TTL (Bpod BNC) triggers; both can be on, none = no opto TTL
+        self.chkOptoGreen = QCheckBox("Green ROI")
+        self.chkOptoRed = QCheckBox("Red ROI")
+
+        self.chkOptoGreen.setChecked(config.OPTO_TRIGGER_GREEN)
+        self.chkOptoRed.setChecked(config.OPTO_TRIGGER_RED)
+
+        self.chkOptoGreen.setToolTip(
+            "Send the opto TTL when the mouse enters the green ROI "
+            "while the task is armed (one per trial)."
+        )
+
+        self.chkOptoRed.setToolTip(
+            "Send the opto TTL when the mouse is in the red ROI after "
+            "the trial has ended (the IR beam break that follows a "
+            "reward). One per trial."
+        )
+
         experimentLayout = QHBoxLayout()
         experimentLayout.addWidget(self.btnStart)
         experimentLayout.addWidget(self.btnStop)
+        experimentLayout.addSpacing(30)
+        experimentLayout.addWidget(QLabel("Opto TTL starts in:"))
+        experimentLayout.addWidget(self.chkOptoGreen)
+        experimentLayout.addWidget(self.chkOptoRed)
         experimentLayout.addStretch()
 
         saveLayout = QHBoxLayout()
@@ -383,6 +455,7 @@ class MainWindow(QMainWindow):
         mainLayout.addLayout(statusLayout)
         mainLayout.addLayout(acquisitionLayout)
         mainLayout.addLayout(roiLayout)
+        mainLayout.addLayout(sessionLayout)
         mainLayout.addLayout(experimentLayout)
 
         self.settingsPanel = SettingsPanel({
@@ -403,6 +476,7 @@ class MainWindow(QMainWindow):
             "TOTAL_TRIALS": self.TOTAL_TRIALS,
             "MAX_SESSION_HOURS": self.MAX_SESSION_HOURS,
             "VALVE_OPEN_MS": self.VALVE_OPEN_MS,
+            "OPTO_TTL_MS": self.OPTO_TTL_MS,
             "CALIBRATE_PULSES": self.CALIBRATE_PULSES,
             "NUM_BACKGROUND_FRAMES": self.NUM_BACKGROUND_FRAMES
         })
@@ -457,6 +531,15 @@ class MainWindow(QMainWindow):
         self.btnOffline.clicked.connect(self.track_offline)
 
         self.valve_event.connect(self.on_valve_event)
+
+        self.chkOptoGreen.toggled.connect(self.on_opto_setting_changed)
+        self.chkOptoRed.toggled.connect(self.on_opto_setting_changed)
+
+        self.sessionGroup.buttonToggled.connect(
+            lambda *_: self.apply_session_type()
+        )
+
+        self.apply_session_type()
         self.btnStart.clicked.connect(self.start_tracking)
         self.btnStop.clicked.connect(self.stop_tracking)
 
@@ -608,6 +691,10 @@ class MainWindow(QMainWindow):
 
                 if self.valve:
                     self.valve.open_ms = value
+
+            elif key == "OPTO_TTL_MS":
+
+                self.OPTO_TTL_MS = value
 
             elif key == "CALIBRATE_PULSES":
 
@@ -1183,6 +1270,30 @@ class MainWindow(QMainWindow):
             return
 
         #
+        # The TTL outputs this session type needs must exist on the Bpod
+        #
+        session_type = self.session_type()
+
+        ttl_missing = (
+            session_files.uses_photometry(session_type)
+            and self.valve.sync_channel is None
+        ) or (
+            session_files.uses_opto(session_type)
+            and self.valve.opto_channel is None
+        )
+
+        if ttl_missing:
+
+            QMessageBox.warning(
+                self,
+                "Session type",
+                "This session type needs a TTL output the Bpod does not "
+                f"have:\n{self.valve.ttl_problem}"
+            )
+
+            return
+
+        #
         # Save directory
         #
         save_root = self.pathEdit.text().strip()
@@ -1435,6 +1546,10 @@ class MainWindow(QMainWindow):
 
         self.tracker.roi2 = self.roi2
 
+        self.tracker.opto_green, self.tracker.opto_red = self.opto_flags()
+
+        self.tracker.opto_signal.connect(self.on_tracker_opto)
+
         self.tracker.frame_ready.connect(self.show_frame)
 
         self.tracker.threshold_ready.connect(self.show_threshold)
@@ -1478,6 +1593,20 @@ class MainWindow(QMainWindow):
             f"quality={config.VIDEO_QUALITY}"
         )
 
+        self.log_event(
+            "SessionType",
+            session_type
+        )
+
+        if session_files.uses_opto(session_type):
+
+            self.log_event(
+                "OptoSettings",
+                f"green={self.chkOptoGreen.isChecked()}, "
+                f"red={self.chkOptoRed.isChecked()}, "
+                f"bnc={config.OPTO_BNC}, width_ms={self.OPTO_TTL_MS}"
+            )
+
         self.trials_done = 0
 
         self.last_trial = False
@@ -1491,6 +1620,13 @@ class MainWindow(QMainWindow):
         )
 
         self.tracker.start()
+
+        # Fiber photometry sessions: TTL to the TDT RZ10 marking the start
+        if session_files.uses_photometry(session_type):
+            self.send_sync_ttl()
+
+        # The session type is fixed while the experiment runs
+        self.set_session_type_enabled(False)
 
         #
         # The video file is written at a fixed rate; the time limit
@@ -1559,6 +1695,8 @@ class MainWindow(QMainWindow):
         )
 
         self.tracker = None
+
+        self.set_session_type_enabled(True)
 
         #
         # Drains the queue, then releases the video writer
@@ -1714,6 +1852,103 @@ class MainWindow(QMainWindow):
         self.stop_tracking()
 
     # =====================================================
+    # TTL OUTPUTS (TDT sync, opto trigger)
+    # =====================================================
+
+    def send_sync_ttl(self):
+        """
+        One pulse on the sync BNC at the experiment start. The Bpod
+        reports when it actually went high (SyncTTL event).
+        """
+
+        if self.valve is None:
+
+            self.log_event(
+                "SyncTTLNotSent",
+                "Bpod not connected"
+            )
+
+            self.statusLabel.setText(
+                "Sync TTL not sent: Bpod not connected"
+            )
+
+            return
+
+        if not self.valve.ttl_pulse("sync", config.SYNC_TTL_MS):
+
+            self.statusLabel.setText(
+                f"Sync TTL not sent: {self.valve.ttl_problem}"
+            )
+
+    def on_tracker_opto(self, roi):
+
+        if self.valve is None:
+
+            self.log_event(
+                "OptoTTLNotSent",
+                f"ROI={roi}, Bpod not connected"
+            )
+
+            return
+
+        self.valve.ttl_pulse("opto", self.OPTO_TTL_MS)
+
+    def session_type(self):
+
+        for key, check in self.sessionChecks.items():
+
+            if check.isChecked():
+                return key
+
+        return session_files.DEFAULT_SESSION_TYPE
+
+    def opto_flags(self):
+        """
+        (green, red) opto triggers in effect: the ROI boxes only count in
+        an optostim session.
+        """
+
+        if not session_files.uses_opto(self.session_type()):
+            return False, False
+
+        return (
+            self.chkOptoGreen.isChecked(),
+            self.chkOptoRed.isChecked()
+        )
+
+    def apply_session_type(self):
+        """
+        The opto ROI boxes only make sense in an optostim session.
+        """
+
+        opto = session_files.uses_opto(self.session_type())
+
+        self.chkOptoGreen.setEnabled(opto)
+        self.chkOptoRed.setEnabled(opto)
+
+    def set_session_type_enabled(self, enabled):
+
+        for check in self.sessionChecks.values():
+            check.setEnabled(enabled)
+
+    def on_opto_setting_changed(self):
+
+        if self.tracker is not None:
+
+            green, red = self.opto_flags()
+
+            self.tracker.opto_green = green
+            self.tracker.opto_red = red
+
+            if session_files.uses_opto(self.session_type()):
+
+                self.log_event(
+                    "OptoSettings",
+                    f"green={green}, red={red}, "
+                    f"bnc={config.OPTO_BNC}, width_ms={self.OPTO_TTL_MS}"
+                )
+
+    # =====================================================
     # REWARD
     # =====================================================
 
@@ -1867,6 +2102,24 @@ class MainWindow(QMainWindow):
                     self.tracker.reward_state
                     == config.STATE_WAIT_IR_CLEAR
                 )
+
+        if event in ("SyncTTL", "OptoTTL") and self.tracker is not None:
+
+            # Tie the pulse to the video: VideoTime is in the clock of the
+            # Timestamp column of tracking.csv
+            m = re.search(r"wall=([0-9.]+)", details)
+
+            if m:
+
+                details += (
+                    f", VideoTime="
+                    f"{float(m.group(1)) - self.tracker.start_time:.4f}"
+                    f", Frame={self.tracker.frame_number}"
+                )
+
+        if event == "TTLError":
+
+            self.statusLabel.setText(f"TTL not sent: {details}")
 
         if event == "IRMonitorError":
 

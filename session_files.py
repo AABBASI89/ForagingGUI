@@ -14,6 +14,34 @@ import re
 import config
 
 
+# Session types: tracking is always on; fiber photometry adds the sync TTL
+# to the TDT at the start, optostim adds the opto TTL triggers.
+SESSION_TYPES = (
+    ("tracking", "Tracking only"),
+    ("photometry", "Tracking + Fiber photometry"),
+    ("opto", "Tracking + Optostim"),
+    ("photometry_opto", "Tracking + Fiber photometry + Optostim"),
+)
+
+DEFAULT_SESSION_TYPE = "tracking"
+
+
+def valid_session_type(key):
+    """
+    key if it is a known session type, else the default (tracking only).
+    """
+
+    return key if key in dict(SESSION_TYPES) else DEFAULT_SESSION_TYPE
+
+
+def uses_photometry(session_type):
+    return "photometry" in session_type
+
+
+def uses_opto(session_type):
+    return "opto" in session_type
+
+
 def stamped(filename, stamp):
     """
     camera.mp4 + 20261209_114614 -> camera_20261209_114614.mp4

@@ -122,6 +122,35 @@ BPOD_VALVE = 1
 # How long the valve opens per reward. Timed by the Bpod itself.
 VALVE_OPEN_MS = 500
 
+# What a session records, selected in the GUI (this is the box that is
+# ticked at start-up). Tracking is always recorded.
+#   "tracking"         tracking only
+#   "photometry"       tracking + fiber photometry (sync TTL to the TDT)
+#   "opto"             tracking + optostim (opto TTL triggers)
+#   "photometry_opto"  tracking + fiber photometry + optostim
+SESSION_TYPE = "tracking"
+
+# TTL outputs on the Bpod BNC connectors (1-based BNC number).
+# SYNC: one pulse when a fiber photometry experiment starts, wired to a digital IN of the
+#       TDT RZ10, to align the photometry recording with the video. The
+#       exact start time is logged in session_events (SyncTTL: VideoTime is
+#       in the same clock as the Timestamp column of tracking.csv).
+# OPTO: one pulse to the optogenetic device each time the chosen trigger
+#       happens (optostim sessions; see the checkboxes in the GUI):
+#         green ROI: the mouse enters the green ROI while the task is armed
+#                    (the GreenEntry that can lead to a reward)
+#         red ROI:   the mouse is in the red ROI after the trial has ended
+#                    (first time after the IR beam break that follows a reward)
+SYNC_BNC = 1
+SYNC_TTL_MS = 100
+
+OPTO_BNC = 2
+OPTO_TTL_MS = 100
+
+# Initial state of the "Opto TTL" checkboxes
+OPTO_TRIGGER_GREEN = False
+OPTO_TRIGGER_RED = False
+
 # Behavior port (1-based) with the IR beam break (Port Interface Board).
 # "Port In" = beam broken. The Bpod reports it as a digital event.
 IR_PORT = 1

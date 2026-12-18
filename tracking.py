@@ -17,6 +17,9 @@ class TrackingThread(QThread):
 
     reward_signal = pyqtSignal()
 
+    # "green" / "red": the ROI that triggered an opto TTL
+    opto_signal = pyqtSignal(str)
+
     log_event = pyqtSignal(str, str)
 
     tracking_data = pyqtSignal(
@@ -123,6 +126,14 @@ class TrackingThread(QThread):
         self.was_in_roi1 = False
 
         self.was_in_roi2 = False
+
+        # Opto TTL triggers, set from the GUI (live)
+        self.opto_green = False
+        self.opto_red = False
+
+        # True from the IR beam break that ends a trial until the mouse is
+        # next seen in the red ROI
+        self.trial_ended = False
 
     def stop(self):
         self.running = False
@@ -695,6 +706,8 @@ class TrackingThread(QThread):
 
             self.reward_state = config.STATE_WAIT_IR_CLEAR
 
+            self.trial_ended = True
+
         elif (
             not broken
             and
@@ -749,6 +762,21 @@ class TrackingThread(QThread):
                 f"Frame={self.frame_number}"
             )
 
+        # Mouse in the red ROI after the trial ended: opto trigger (once
+        # per trial, whether or not the trigger is enabled)
+        if inside_roi2 and self.trial_ended:
+
+            self.trial_ended = False
+
+            if self.opto_red:
+
+                self.log_event.emit(
+                    "OptoTrigger",
+                    f"ROI=red, Frame={self.frame_number}"
+                )
+
+                self.opto_signal.emit("red")
+
         # ============================
         # WAIT FOR GREEN
         # ============================
@@ -766,6 +794,15 @@ class TrackingThread(QThread):
                         f"Frame={self.frame_number}"
                     )
 
+                    if self.opto_green:
+
+                        self.log_event.emit(
+                            "OptoTrigger",
+                            f"ROI=green, Frame={self.frame_number}"
+                        )
+
+                        self.opto_signal.emit("green")
+
                 dwell = (
                     current_time
                     - self.green_entry_time
@@ -782,6 +819,9 @@ class TrackingThread(QThread):
                     self.reward_signal.emit()
 
                     self.last_reward = current_time
+
+                    # A new trial: a red-ROI trigger needs its IR break
+                    self.trial_ended = False
 
                     self.reward_state = config.STATE_WAIT_IR_BREAK
 
