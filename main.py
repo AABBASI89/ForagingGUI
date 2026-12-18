@@ -45,6 +45,7 @@ from settings_panel import SettingsPanel
 from ir_test_dialog import IRTestDialog
 from config_writer import update_config_file
 import offline_tracking
+import session_files
 
 # =====================================================
 # PREVIEW THREAD
@@ -171,6 +172,7 @@ class MainWindow(QMainWindow):
         # =====================================
 
         self.session_folder = None
+        self.session_stamp = ""
 
         self.events_file = None
         self.roi_file = None
@@ -283,6 +285,18 @@ class MainWindow(QMainWindow):
         # Save Path
         # =====================================
 
+        self.mouseEdit = QLineEdit()
+
+        self.mouseEdit.setPlaceholderText(
+            "e.g. 12087_WT"
+        )
+
+        self.mouseEdit.setMaximumWidth(160)
+
+        self.mouseEdit.setToolTip(
+            "Files are saved in <save directory> / <mouse ID> / <date>"
+        )
+
         self.pathEdit = QLineEdit()
 
         self.pathEdit.setPlaceholderText(
@@ -357,6 +371,8 @@ class MainWindow(QMainWindow):
         experimentLayout.addStretch()
 
         saveLayout = QHBoxLayout()
+        saveLayout.addWidget(QLabel("Mouse ID:"))
+        saveLayout.addWidget(self.mouseEdit)
         saveLayout.addWidget(QLabel("Save Directory:"))
         saveLayout.addWidget(self.pathEdit)
         saveLayout.addWidget(self.btnBrowse)
@@ -1191,6 +1207,22 @@ class MainWindow(QMainWindow):
 
             return
 
+        mouse_id = self.mouseEdit.text().strip()
+
+        problem = session_files.invalid_mouse_id(mouse_id)
+
+        if problem:
+
+            QMessageBox.warning(
+                self,
+                "Mouse ID",
+                problem
+            )
+
+            self.mouseEdit.setFocus()
+
+            return
+
         #
         # Grab a frame to size the video (retry on timeouts)
         #
@@ -1218,13 +1250,22 @@ class MainWindow(QMainWindow):
         #
         # Create session folder
         #
-        timestamp = datetime.datetime.now().strftime(
+        started = datetime.datetime.now()
+
+        self.session_stamp = started.strftime(
             config.SESSION_TIMESTAMP_FORMAT
         )
 
+        #
+        # <save dir> / <mouse ID> / <date>; the files inside carry the
+        # session start time, so several sessions a day can share it
+        #
         self.session_folder = os.path.join(
             save_root,
-            timestamp
+            mouse_id,
+            started.strftime(
+                getattr(config, "DATE_FOLDER_FORMAT", "%Y%m%d")
+            )
         )
 
         os.makedirs(
@@ -1240,7 +1281,10 @@ class MainWindow(QMainWindow):
         cv2.imwrite(
             os.path.join(
                 self.session_folder,
-                config.BACKGROUND_FILENAME
+                session_files.stamped(
+                    config.BACKGROUND_FILENAME,
+                    self.session_stamp
+                )
             ),
             self.background
         )
@@ -1253,7 +1297,10 @@ class MainWindow(QMainWindow):
         self.video_writer = FFmpegWriter(
             os.path.join(
                 self.session_folder,
-                config.VIDEO_FILENAME
+                session_files.stamped(
+                    config.VIDEO_FILENAME,
+                    self.session_stamp
+                )
             ),
             video_fps,
             w,
@@ -1286,7 +1333,10 @@ class MainWindow(QMainWindow):
         #
         self.events_file = os.path.join(
             self.session_folder,
-            config.EVENTS_FILENAME
+            session_files.stamped(
+                config.EVENTS_FILENAME,
+                self.session_stamp
+            )
         )
 
         self.write_csv_header(
@@ -1296,7 +1346,10 @@ class MainWindow(QMainWindow):
 
         self.roi_file = os.path.join(
             self.session_folder,
-            config.ROI_HISTORY_FILENAME
+            session_files.stamped(
+                config.ROI_HISTORY_FILENAME,
+                self.session_stamp
+            )
         )
 
         self.write_csv_header(
@@ -1315,7 +1368,10 @@ class MainWindow(QMainWindow):
 
         self.tracking_file = os.path.join(
             self.session_folder,
-            config.TRACKING_FILENAME
+            session_files.stamped(
+                config.TRACKING_FILENAME,
+                self.session_stamp
+            )
         )
 
         self.tracking_fh = open(
@@ -2053,18 +2109,39 @@ class MainWindow(QMainWindow):
         if getattr(self, "offline_thread", None) is not None:
             return
 
-        folder = QFileDialog.getExistingDirectory(
+        #
+        # A date folder can hold several sessions, so pick the session's
+        # tracking file (its time stamp finds the video and background)
+        #
+        tracking_path, _ = QFileDialog.getOpenFileName(
             self,
-            "Select session folder (background, video, tracking.csv)",
-            self.pathEdit.text().strip()
+            "Select the session's tracking file",
+            self.pathEdit.text().strip(),
+            "Tracking files (tracking*.csv)"
         )
 
-        if not folder:
+        if not tracking_path:
+            return
+
+        folder = os.path.dirname(tracking_path)
+
+        stamp = session_files.stamp_from_tracking(tracking_path)
+
+        if stamp is None:
+
+            QMessageBox.warning(
+                self,
+                "Track Offline",
+                "Select the original tracking file of the session "
+                f"({config.TRACKING_FILENAME} / tracking_<date>_<time>.csv), "
+                "not an updated one."
+            )
+
             return
 
         try:
 
-            offline_tracking.check_folder(folder)
+            offline_tracking.check_folder(folder, stamp)
 
         except ValueError as e:
 
@@ -2087,7 +2164,8 @@ class MainWindow(QMainWindow):
             folder,
             settings,
             self.roi1,
-            self.roi2
+            self.roi2,
+            stamp
         )
 
         self.offline_thread.progress.connect(self.offline_progress)

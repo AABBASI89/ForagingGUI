@@ -146,7 +146,7 @@ FLUSH_MAX_S = 600
 # =====================================================
 
 # H.264 video written by ffmpeg (ffmpeg_writer.py). While the session runs
-# it is recorded as camera.recording.mkv, which stays readable after a crash,
+# it is recorded as camera_<time>.recording.mkv, which stays readable after a crash,
 # and converted to this file when the experiment stops.
 VIDEO_FILENAME = "camera.mp4"
 
@@ -178,5 +178,8 @@ TRACKING_FILENAME = "tracking.csv"
 ROI_HISTORY_FILENAME = "roi_history.csv"
 ROI_FILENAME = "rois.csv"
 
+# Files are saved in  <save dir> / <mouse ID> / <date> / , and every file name
+# gets the session start time appended (camera_20261209_114614.mp4).
+DATE_FOLDER_FORMAT = "%Y%m%d"
 SESSION_TIMESTAMP_FORMAT = "%Y%m%d_%H%M%S"
 LOG_TIMESTAMP_FORMAT = "%Y-%m-%d %H:%M:%S.%f"

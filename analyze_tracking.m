@@ -2,7 +2,9 @@
 % Author - Aamir Abbasi
 % Per-mouse learning analysis for ForagingGUI tracking.csv files.
 %
-% Folder layout:  dataRoot / <mouse ID> / <session folder (one per day)> / tracking.csv
+% Folder layout:  dataRoot / <mouse ID> / <date folder (one per day)> / tracking_<date>_<time>.csv
+% (older sessions with a plain tracking.csv are read too; if a day folder holds several
+% sessions, the newest one is used)
 % Each mouse is analyzed separately. Sessions are ordered by folder name
 % (timestamp), so session 1 = day 1.
 %
@@ -45,7 +47,7 @@ set(0, 'DefaultFigurePosition', [50 50 1400 850]);
 dataRoot   = 'Z:\ResearchHome\Groups\schwagrp\home\common\LC_Learning\Behavior_histology_data\Hidden_Target_Foraging';
 mice       = {};                           % mouse folders to analyze; {} = all folders in dataRoot
 maxSessions = 9;                                     % use at most this many sessions (days) per mouse (earliest first)
-trackFile  = 'tracking.csv';                         % file name inside each session
+trackFile  = 'tracking.csv';                         % file name inside each session (the _<date>_<time> stamp is found automatically)
 eventsFile = 'session_events.csv';                   % event log inside each session (rewards, green entries)
 plotDropout = false;                                 % true = also plot dropout statistics for each day
 plotPerDayDetail = false;                            % true = also one timing + per-trial speed heat map figure per day
@@ -140,10 +142,20 @@ for m = 1:numel(mice)
     figsBefore = findall(0, 'type', 'figure');
     d = dir(fullfile(dataRoot, mouse));
     sessions = sort({d([d.isdir] & ~startsWith({d.name}, '.')).name});
-    sessions = sessions(isfile(fullfile(dataRoot, mouse, sessions, trackFile)));
+    trackPaths = cell(size(sessions));
+    eventPaths = cell(size(sessions));
+    for k = 1:numel(sessions)
+        [trackPaths{k}, eventPaths{k}] = sessionFiles(fullfile(dataRoot, mouse, sessions{k}), trackFile, eventsFile);
+    end
+    hasData    = ~cellfun(@isempty, trackPaths);
+    sessions   = sessions(hasData);
+    trackPaths = trackPaths(hasData);
+    eventPaths = eventPaths(hasData);
     if numel(sessions) > maxSessions
         fprintf('%s: %d sessions found, using the first %d\n', mouse, numel(sessions), maxSessions);
-        sessions = sessions(1:maxSessions);
+        sessions   = sessions(1:maxSessions);
+        trackPaths = trackPaths(1:maxSessions);
+        eventPaths = eventPaths(1:maxSessions);
     end
     nS = numel(sessions);
     fprintf('\n===== Mouse %s: %d sessions =====\n', mouse, nS);
@@ -158,12 +170,12 @@ for m = 1:numel(mice)
     nRew    = zeros(1, nS);                              % rewards delivered (event log)
     rewardT = cell(1, nS);                               % reward times (min from session start)
     for s = 1:nS
-        T = readtable(fullfile(dataRoot, mouse, sessions{s}, trackFile), 'TextType', 'string');
+        T = readtable(trackPaths{s}, 'TextType', 'string');
         if ~islogical(T.Tracked), T.Tracked = strcmpi(string(T.Tracked), "true"); end
         stats{s}  = dropoutStats(T);                     % on the raw data
         T         = cleanTracking(T, cfg);               % interpolate + Savitzky-Golay
         data{s}   = T;
-        ev        = readEvents(fullfile(dataRoot, mouse, sessions{s}, eventsFile));
+        ev        = readEvents(eventPaths{s});
         trials{s} = parseTrials(T, roiRects, cfg, ev);
 
         valid = find(~isnan(T.Xs));
@@ -644,6 +656,30 @@ function rows = frameRows(frames, f)
 % Frame is <= f; 1 if f precedes the first frame).
     rows = discretize(f(:), [frames(:); Inf]);
     rows(isnan(rows)) = 1;
+end
+
+function [trackPath, eventsPath] = sessionFiles(folder, trackFile, eventsFile)
+% Tracking and event files of the (newest) session in a day folder. Files are named
+% <name>_<yyyymmdd>_<HHMMSS>.<ext>; older sessions have the plain <name>.<ext>.
+% Returns '' if the folder has no tracking file.
+[~, tb, te] = fileparts(trackFile);
+[~, eb, ee] = fileparts(eventsFile);
+trackPath = '';
+eventsPath = '';
+d = dir(fullfile(folder, [tb '_????????_??????' te]));   % excludes *_updated files
+if ~isempty(d)
+    names = sort({d.name});
+    if numel(names) > 1
+        fprintf('  %s: %d sessions in this folder, using the newest (%s)\n', folder, numel(names), names{end});
+    end
+    name = names{end};
+    stamp = name(numel(tb)+1 : end-numel(te));          % _yyyymmdd_HHMMSS
+    trackPath  = fullfile(folder, name);
+    eventsPath = fullfile(folder, [eb stamp ee]);
+elseif isfile(fullfile(folder, trackFile))
+    trackPath  = fullfile(folder, trackFile);
+    eventsPath = fullfile(folder, eventsFile);
+end
 end
 
 function ev = readEvents(file)

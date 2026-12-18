@@ -33,7 +33,7 @@ The experiment stops after `TOTAL_TRIALS` rewards or `MAX_SESSION_HOURS`, whiche
 2. **Preview** shows the live camera image.
 3. **Capture Background** takes the empty-arena image used for tracking. Tracking is background subtraction, so the mouse must not be in the arena.
 4. **Draw ROI1 / Draw ROI2** and **Save ROI** (or **Load ROI** to reuse a saved set).
-5. Choose the **Save Directory**, usually the mouse's folder, then press **Start Experiment**. Each session gets a time-stamped subfolder. **Stop Experiment** ends it early.
+5. Enter the **Mouse ID**, choose the **Save Directory** and press **Start Experiment**. The files go into `<Save Directory>/<Mouse ID>/<date>/` (created automatically), and every file name carries the session start time. **Stop Experiment** ends it early.
 
 Other buttons:
 
@@ -54,18 +54,20 @@ Tracking and reward settings (threshold, min/max area, detection scale, polarity
 
 ### Track Offline
 
-Re-runs detection on a recorded session with the current settings, using the background saved in that session. It writes `tracking_updated.csv` and `camera_updated.mp4` next to the originals. It uses the same detection code as live tracking, so the results match what live tracking would have produced with those settings.
+Re-runs detection on a recorded session with the current settings, using the background saved in that session. Select the session's `tracking_<date>_<time>.csv`; the video and background with the same time stamp are found automatically, so a date folder with several sessions is fine. It writes `tracking_<date>_<time>_updated.csv` and `camera_<date>_<time>_updated.mp4` next to the originals. It uses the same detection code as live tracking, so the results match what live tracking would have produced with those settings.
 
 ## What a session saves
 
 ```
-<Save Directory>/<yyyymmdd_HHMMSS>/
-    camera.mp4            H.264 video (camera.recording.mkv while running, kept if the program crashes)
-    background.png        background used for tracking
-    tracking.csv          per-frame: Frame, Timestamp, Tracked, X, Y, RewardArmed, InsideROI1, InsideROI2, RewardState
-    session_events.csv    reward and trial events, including IR beam events
-    roi_history.csv       ROIs at the start of the session
+<Save Directory>/<Mouse ID>/<yyyymmdd>/
+    camera_<yyyymmdd_HHMMSS>.mp4            H.264 video (.recording.mkv while running, kept if the program crashes)
+    background_<yyyymmdd_HHMMSS>.png        background used for tracking
+    tracking_<yyyymmdd_HHMMSS>.csv          per-frame: Frame, Timestamp, Tracked, X, Y, RewardArmed, InsideROI1, InsideROI2, RewardState
+    session_events_<yyyymmdd_HHMMSS>.csv    reward and trial events, including IR beam events
+    roi_history_<yyyymmdd_HHMMSS>.csv       ROIs at the start of the session
 ```
+
+The time stamp is the session start time, so several sessions on the same day share the date folder. Sessions recorded before this layout (plain `camera.mp4`, `tracking.csv`, ...) are still read by Track Offline and the MATLAB script.
 
 `X` and `Y` are in full-resolution camera pixels, and `-1` means the mouse was not tracked in that frame.
 
@@ -74,10 +76,10 @@ Re-runs detection on a recorded session with the current settings, using the bac
 `analyze_tracking.m` expects this folder layout:
 
 ```
-dataRoot/<mouse ID>/<session folder (one per day)>/tracking.csv
+dataRoot/<mouse ID>/<date folder (one per day)>/tracking_<date>_<time>.csv
 ```
 
-Each mouse is analyzed separately and sessions are ordered by folder name. The script cleans the tracks (interpolation, Savitzky-Golay smoothing), defines trials as red-ROI-to-red-ROI runs that count as successful if `session_events.csv` logs a reward during the run, and produces trajectories, learning-within-day and across-days figures, timing and running-speed distributions. Set `dataRoot`, `mice` and the other options at the top of the script.
+Each mouse is analyzed separately and sessions are ordered by folder name. If a day folder holds several sessions, the newest is used. The script cleans the tracks (interpolation, Savitzky-Golay smoothing), defines trials as red-ROI-to-red-ROI runs that count as successful if `session_events.csv` logs a reward during the run, and produces trajectories, learning-within-day and across-days figures, timing and running-speed distributions. Set `dataRoot`, `mice` and the other options at the top of the script.
 
 ## Running from source
 

@@ -15,21 +15,23 @@ import config
 
 from tracking import TrackingThread
 from ffmpeg_writer import FFmpegWriter
-
-UPDATED_TRACKING_FILENAME = "tracking_updated.csv"
-UPDATED_VIDEO_FILENAME = "camera_updated.mp4"
+from session_files import stamped, updated
 
 
-def find_video(folder):
+def find_video(folder, stamp=""):
     """
-    The session video: camera.mp4, the .recording.mkv left behind if the
-    session ended abnormally, or camera.avi from older recordings.
+    The session video: camera_<stamp>.mp4, the .recording.mkv left behind
+    if the session ended abnormally, or .avi from older recordings.
+    stamp is the session start time in the file names ("" for older
+    sessions without one).
     """
 
-    base = os.path.splitext(config.VIDEO_FILENAME)[0]
+    video = stamped(config.VIDEO_FILENAME, stamp)
+
+    base = os.path.splitext(video)[0]
 
     for name in (
-        config.VIDEO_FILENAME,
+        video,
         base + ".recording.mkv",
         base + ".avi"
     ):
@@ -42,26 +44,29 @@ def find_video(folder):
     return None
 
 
-def check_folder(folder):
+def check_folder(folder, stamp=""):
     """
-    Returns (background, video, tracking) paths, or raises ValueError
-    naming what is missing.
+    Returns (background, video, tracking) paths of one session, or raises
+    ValueError naming what is missing.
     """
 
-    background = os.path.join(folder, config.BACKGROUND_FILENAME)
-    tracking = os.path.join(folder, config.TRACKING_FILENAME)
-    video = find_video(folder)
+    background_name = stamped(config.BACKGROUND_FILENAME, stamp)
+    tracking_name = stamped(config.TRACKING_FILENAME, stamp)
+
+    background = os.path.join(folder, background_name)
+    tracking = os.path.join(folder, tracking_name)
+    video = find_video(folder, stamp)
 
     missing = []
 
     if not os.path.isfile(background):
-        missing.append(config.BACKGROUND_FILENAME)
+        missing.append(background_name)
 
     if video is None:
         missing.append("camera video (.mp4 / .avi)")
 
     if not os.path.isfile(tracking):
-        missing.append(config.TRACKING_FILENAME)
+        missing.append(tracking_name)
 
     if missing:
         raise ValueError("Missing in the folder: " + ", ".join(missing))
@@ -83,9 +88,11 @@ class OfflineTrackingThread(QThread):
         folder,
         settings,
         roi1=None,
-        roi2=None
+        roi2=None,
+        stamp=""
     ):
         """
+        stamp: session start time in the file names ("" = older session).
         settings: dict with THRESHOLD, MIN_CONTOUR_AREA, MAX_CONTOUR_AREA,
         DETECTION_SCALE, BRIGHTNESS_COMP, MORPH_KERNEL_SIZE, BODY_OPEN_SIZE,
         TRACK_POLARITY.
@@ -97,6 +104,7 @@ class OfflineTrackingThread(QThread):
         self.settings = settings
         self.roi1 = roi1
         self.roi2 = roi2
+        self.stamp = stamp
 
         self.running = False
 
@@ -118,8 +126,12 @@ class OfflineTrackingThread(QThread):
     def process(self):
 
         background_path, video_path, tracking_path = check_folder(
-            self.folder
+            self.folder,
+            self.stamp
         )
+
+        updated_video = updated(config.VIDEO_FILENAME, self.stamp)
+        updated_tracking = updated(config.TRACKING_FILENAME, self.stamp)
 
         s = self.settings
 
@@ -191,7 +203,7 @@ class OfflineTrackingThread(QThread):
             except (ValueError, IndexError):
                 pass
 
-        out_video = os.path.join(self.folder, UPDATED_VIDEO_FILENAME)
+        out_video = os.path.join(self.folder, updated_video)
 
         writer = FFmpegWriter(out_video, fps, width, height, True)
 
@@ -297,7 +309,7 @@ class OfflineTrackingThread(QThread):
 
             return
 
-        out_csv = os.path.join(self.folder, UPDATED_TRACKING_FILENAME)
+        out_csv = os.path.join(self.folder, updated_tracking)
 
         with open(out_csv, "w", newline="") as f:
 
@@ -311,7 +323,7 @@ class OfflineTrackingThread(QThread):
         message = (
             f"Tracked {n} video frames ({updated} of {len(data)} "
             f"tracking.csv rows updated).\n\n"
-            f"{UPDATED_TRACKING_FILENAME}\n{UPDATED_VIDEO_FILENAME}"
+            f"{updated_tracking}\n{updated_video}"
         )
 
         if n != len(data):
